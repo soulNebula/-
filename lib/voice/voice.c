@@ -1,0 +1,255 @@
+#include "voice.h"
+#include "usart2.h"
+#include "usart3.h"      /* 用系统的 1ms 时基 Usart3_Millis（TIM2） */
+#include "robot.h"
+#include "light.h"
+#include "battery.h"
+#include "telemetry.h"
+#include <string.h>
+
+/* ======================= 可调参数 ======================= */
+#define VOICE_MANUAL_TIMEOUT_MS  15000   /* 手动锁存：15 秒没新语音命令回自动 */
+#define VOICE_OBST_MIN_MS         3000   /* 障碍播报最小间隔 */
+#define VOICE_SPEED_MIN             20
+#define VOICE_SPEED_MAX            100
+#define VOICE_SPEED_STEP            10
+
+/* ======================= 内部状态 ======================= */
+static uint8_t  s_allow_motion;   /* 1 = 处于运行状态，动作命令才生效 */
+static uint8_t  s_manual;         /* 1 = 语音手动模式锁存 */
+static uint32_t s_last_cmd_ms;
+static uint8_t  s_speed = 100;
+static float    s_dist = -1.0f;
+static uint32_t s_last_obst_ms;
+
+/* ======================= 小工具 ======================= */
+static void str_trim(char *s)
+{
+    char *p = s;
+    int len;
+
+    while (*p == ' ' || *p == '\t') p++;
+    if (p != s) memmove(s, p, strlen(p) + 1);
+
+    len = (int)strlen(s);
+    while (len > 0 && (s[len - 1] == ' ' || s[len - 1] == '\t'))
+    {
+        s[--len] = '\0';
+    }
+}
+
+static void manual_refresh(void)
+{
+    s_manual = 1;
+    s_last_cmd_ms = Usart3_Millis();
+}
+
+/* ======================= 语音动作 ======================= */
+static void on_forward(void)  { makerobo_run(s_speed, 0);        Telemetry_SetMotion('F', s_speed); manual_refresh(); }
+static void on_back(void)     { makerobo_back(s_speed, 0);       Telemetry_SetMotion('B', s_speed); manual_refresh(); }
+static void on_left(void)     { makerobo_Left(s_speed, 0);       Telemetry_SetMotion('L', s_speed); manual_refresh(); }
+static void on_right(void)    { makerobo_Right(s_speed, 0);      Telemetry_SetMotion('R', s_speed); manual_refresh(); }
+static void on_spin_l(void)   { makerobo_Spin_Left(s_speed, 0);  Telemetry_SetMotion('X', s_speed); manual_refresh(); }
+static void on_spin_r(void)   { makerobo_Spin_Right(s_speed, 0); Telemetry_SetMotion('Y', s_speed); manual_refresh(); }
+
+static void on_stop(void)
+{
+    makerobo_brake(0);
+    Telemetry_SetMotion('S', 0);
+    s_manual = 1;                 /* 停车后保持手动，避免自动避障又把车开走 */
+    s_last_cmd_ms = Usart3_Millis();
+    Voice_Say("SAY_OK");
+}
+
+static void on_spd_up(void)
+{
+    s_speed = (uint8_t)((s_speed + VOICE_SPEED_STEP > VOICE_SPEED_MAX)
+                        ? VOICE_SPEED_MAX : s_speed + VOICE_SPEED_STEP);
+    Voice_Say("SAY_OK");
+}
+
+static void on_spd_dn(void)
+{
+    s_speed = (uint8_t)((s_speed < VOICE_SPEED_STEP + VOICE_SPEED_MIN)
+                        ? VOICE_SPEED_MIN : s_speed - VOICE_SPEED_STEP);
+    Voice_Say("SAY_OK");
+}
+
+static void on_light_on(void)  { Light_AutoEnable(0); Light_On();  Voice_Say("SAY_OK"); }
+static void on_light_off(void) { Light_AutoEnable(0); Light_Off(); Voice_Say("SAY_OK"); }
+
+static void on_mode_auto(void)
+{
+    s_manual = 0;
+    Light_AutoEnable(1);      /* 回自动模式：恢复光敏自动灯光 */
+    Voice_Say("SAY_AUTO");
+}
+
+static void on_mode_manual(void)
+{
+    manual_refresh();
+    Voice_Say("SAY_MANUAL");
+}
+
+static void on_q_bat(void)
+{
+    switch (Battery_Level())
+    {
+    case 2:  Voice_Say("SAY_BAT_H");  break;
+    case 1:  Voice_Say("SAY_BAT_M");  break;
+    case 0:  Voice_Say("SAY_BAT_L");  break;
+    default: Voice_Say("SAY_BAT_NA"); break;   /* 没接分压 */
+    }
+}
+
+static void on_q_dist(void)
+{
+    Voice_SayDistance(s_dist);
+}
+
+/* ======================= 命令表（扩展就在这里加一行） ======================= */
+typedef struct
+{
+    const char *token;
+    void (*fn)(void);
+    uint8_t need_run;     /* 1 = 必须处于运行状态才执行（防止待机时被语音启动） */
+} voice_entry_t;
+
+static const voice_entry_t s_table[] =
+{
+    { "FWD",         on_forward,     1 },
+    { "BACK",        on_back,        1 },
+    { "LEFT",        on_left,        1 },
+    { "RIGHT",       on_right,       1 },
+    { "SPIN_L",      on_spin_l,      1 },
+    { "SPIN_R",      on_spin_r,      1 },
+    { "STOP",        on_stop,        1 },
+    { "SPD_UP",      on_spd_up,      0 },
+    { "SPD_DN",      on_spd_dn,      0 },
+    { "LIGHT_ON",    on_light_on,    0 },
+    { "LIGHT_OFF",   on_light_off,   0 },
+    { "MODE_AUTO",   on_mode_auto,   0 },
+    { "MODE_MANUAL", on_mode_manual, 0 },
+    { "Q_BAT",       on_q_bat,       0 },
+    { "Q_DIST",      on_q_dist,      0 },
+};
+
+#define VOICE_TABLE_LEN  (sizeof(s_table) / sizeof(s_table[0]))
+
+/* ======================= 对外接口 ======================= */
+void Voice_Init(void)
+{
+    s_allow_motion = 0;
+    s_manual = 0;
+    s_speed = 100;
+    s_dist = -1.0f;
+    s_last_obst_ms = 0;
+
+    Usart2_Init(USART2_BAUD);
+}
+
+void Voice_Say(const char *token)
+{
+    Usart2_WriteLine(token);
+}
+
+void Voice_Poll(uint8_t allow_motion)
+{
+    char line[24];
+    uint8_t i;
+
+    s_allow_motion = allow_motion ? 1 : 0;
+
+    if (Usart2_ReadLine(line, (uint8_t)sizeof(line)))
+    {
+        str_trim(line);
+
+        if (line[0] != '\0')
+        {
+            for (i = 0; i < VOICE_TABLE_LEN; i++)
+            {
+                if (strcmp(line, s_table[i].token) == 0)
+                {
+                    if (!s_table[i].need_run || s_allow_motion)
+                    {
+                        s_table[i].fn();
+                    }
+                    break;
+                }
+            }
+        }
+    }
+
+    /* 手动锁存超时 -> 回自动避障 */
+    if (s_manual && (uint32_t)(Usart3_Millis() - s_last_cmd_ms) > VOICE_MANUAL_TIMEOUT_MS)
+    {
+        s_manual = 0;
+    }
+}
+
+uint8_t Voice_ManualMode(void)
+{
+    return s_manual;
+}
+
+void Voice_Reset(void)
+{
+    s_manual = 0;
+    s_allow_motion = 0;
+}
+
+void Voice_SetDistance(float cm)
+{
+    s_dist = cm;
+}
+
+void Voice_SayDistance(float cm)
+{
+    char buf[8];
+    char digits[4];
+    uint8_t n = 0;
+    int v;
+    int i;
+
+    if (cm < 0.0f)
+    {
+        Voice_Say("SAY_DIST_NONE");
+        return;
+    }
+
+    v = (int)(cm + 0.5f);
+    if (v > 999) v = 999;
+
+    if (v == 0)
+    {
+        Voice_Say("DIG_0");
+        Voice_Say("SAY_CM");
+        return;
+    }
+
+    while (v > 0)
+    {
+        digits[n++] = (char)('0' + (v % 10));
+        v /= 10;
+    }
+
+    buf[0] = 'D'; buf[1] = 'I'; buf[2] = 'G'; buf[3] = '_';
+    for (i = (int)n - 1; i >= 0; i--)
+    {
+        buf[4] = digits[i];
+        buf[5] = '\0';
+        Voice_Say(buf);
+    }
+    Voice_Say("SAY_CM");
+}
+
+void Voice_ReportObstacle(void)
+{
+    uint32_t now = Usart3_Millis();
+
+    if (s_last_obst_ms == 0 || (uint32_t)(now - s_last_obst_ms) >= VOICE_OBST_MIN_MS)
+    {
+        s_last_obst_ms = now;
+        Voice_Say("SAY_OBST");
+    }
+}

@@ -1,0 +1,88 @@
+{
+  // VSCode 任务：Ctrl+Shift+B = 编译并烧录（默认走 ST-Link）；其他任务在 终端 → 运行任务 里选。
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "编译并烧录 (GCC + COM30)",
+      "detail": "CMake/arm-none-eabi-gcc 编译 → 自动烧录到 COM30（串口 ISP）",
+      "dependsOrder": "sequence",
+      "dependsOn": ["编译 (GCC/CMake)", "烧录 build/Project.hex (COM30)"],
+      "problemMatcher": []
+    },
+    {
+      "label": "编译 (GCC/CMake)",
+      "detail": "输出 build/Project.elf / .hex / .bin",
+      "type": "shell",
+      "command": "C:\\Python314\\python.exe",
+      "args": ["${workspaceFolder}\\tools\\build.py"],
+      "options": {
+        "cwd": "${workspaceFolder}",
+        "env": {
+          "PATH": "C:\\msys64\\ucrt64\\bin;${env:PATH}",
+          "PYTHONUTF8": "1"
+        }
+      },
+      "problemMatcher": ["$gcc"]
+    },
+    {
+      "label": "烧录 build/Project.hex (COM30)",
+      "detail": "编译产物烧录：擦除 + 写入 + 校验 + 运行",
+      "type": "shell",
+      "command": "C:\\Python314\\python.exe",
+      "args": ["${workspaceFolder}\\tools\\flash.py", "-p", "COM30", "-f", "build/Project.hex"],
+      "options": { "cwd": "${workspaceFolder}", "env": { "PYTHONUTF8": "1" } },
+      "problemMatcher": []
+    },
+    {
+      "label": "查看芯片信息 (COM30)",
+      "detail": "连接测试：bootloader 版本 / 芯片 ID / UID / Flash 大小",
+      "type": "shell",
+      "command": "C:\\Python314\\python.exe",
+      "args": ["${workspaceFolder}\\tools\\flash.py", "-p", "COM30", "--info"],
+      "options": { "cwd": "${workspaceFolder}", "env": { "PYTHONUTF8": "1" } },
+      "problemMatcher": []
+    },
+    {
+      "label": "整片擦除 (COM30)",
+      "type": "shell",
+      "command": "C:\\Python314\\python.exe",
+      "args": ["${workspaceFolder}\\tools\\flash.py", "-p", "COM30", "--erase-only"],
+      "options": { "cwd": "${workspaceFolder}", "env": { "PYTHONUTF8": "1" } },
+      "problemMatcher": []
+    },
+    {
+      "label": "把 Flash 备份到 backup.bin (COM30)",
+      "type": "shell",
+      "command": "C:\\Python314\\python.exe",
+      "args": ["-m", "stm32loader", "-p", "COM30", "-f", "F1", "-R", "-B", "-r", "-l", "0x10000", "${workspaceFolder}\\backup.bin"],
+      "options": { "cwd": "${workspaceFolder}", "env": { "PYTHONUTF8": "1" } },
+      "problemMatcher": []
+    },
+    {
+      "label": "烧录 (ST-Link/SWD)",
+      "detail": "用 ST-Link 烧 build/Project.hex（擦除+写入+校验+复位运行）",
+      "type": "shell",
+      "command": "C:\\Python314\\python.exe",
+      "args": ["${workspaceFolder}\\tools\\flash_stlink.py", "-f", "build/Project.hex"],
+      "options": { "cwd": "${workspaceFolder}", "env": { "PYTHONUTF8": "1" } },
+      "problemMatcher": []
+    },
+    {
+      "label": "编译并烧录 (GCC + ST-Link)",
+      "detail": "编译 → 用 ST-Link 烧录，比串口快很多（推荐）",
+      "dependsOrder": "sequence",
+      "dependsOn": ["编译 (GCC/CMake)", "烧录 (ST-Link/SWD)"],
+      "group": { "kind": "build", "isDefault": true },
+      "problemMatcher": []
+    },
+    {
+      "label": "ST-Link 连接测试",
+      "detail": "读芯片信息，确认 ST-Link 和 SWD 接线正常",
+      "type": "shell",
+      "command": "C:\\Python314\\python.exe",
+      "args": ["${workspaceFolder}\\tools\\flash_stlink.py", "--info"],
+      "options": { "cwd": "${workspaceFolder}", "env": { "PYTHONUTF8": "1" } },
+      "problemMatcher": []
+    }
+  ]
+}

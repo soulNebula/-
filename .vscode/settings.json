@@ -1,0 +1,22 @@
+{
+  // CMake Tools（VSCode 的 CMake 扩展）配置：自动识别 CMakePresets.json 里的 gcc 预设
+  "cmake.useCMakePresets": "always",
+  "cmake.cmakePath": "C:\\msys64\\ucrt64\\bin\\cmake.exe",
+  "cmake.configurePreset": "gcc",
+  "cmake.buildPreset": "gcc",
+  "cmake.buildDirectory": "${workspaceFolder}/build",
+  "cmake.configureOnOpen": false,
+  "cmake.environment": {
+    // arm-none-eabi-gcc 需要从 PATH 里找到 as.exe / ld.exe（都在 MSYS2 的 ucrt64\bin 里）
+    "PATH": "C:\\msys64\\ucrt64\\bin;${env:PATH}"
+  },
+
+  // IntelliSense 用编译数据库（编译一次后自动生成）
+  "C_Cpp.default.compileCommands": "${workspaceFolder}/build/compile_commands.json",
+  "C_Cpp.default.intelliSenseMode": "gcc-arm",
+  "C_Cpp.default.cStandard": "c11",
+  "files.associations": {
+    "*.s": "arm",
+    "*.S": "arm"
+  }
+}

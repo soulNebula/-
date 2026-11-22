@@ -1,0 +1,63 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "type": "stlinkgdbtarget",
+            "request": "launch",
+            "name": "STM32Cube: ST-Link 调试 (STM32F103C8)",
+            "origin": "snippet",
+            "cwd": "${workspaceFolder}",
+            "preBuild": "",
+            "runEntry": "main",
+            "deviceName": "STM32F103C8",
+            "deviceCore": "Cortex-M3",
+            "gdb": "C:/Users/Administrator/AppData/Local/stm32cube/bundles/gnu-gdb-for-stm32/14.3.1+st.2/bin/arm-none-eabi-gdb.exe",
+            "serverExe": "C:/Users/Administrator/AppData/Local/stm32cube/bundles/stlink-gdbserver/7.14.0+st.2/bin/ST-LINK_gdbserver.exe",
+            "serverCubeProgPath": "C:/Users/Administrator/AppData/Local/stm32cube/bundles/programmer/2.23.0/bin",
+            "svdPath": "C:/Users/Administrator/AppData/Local/stm32cube/packs/STMicroelectronics/stm32f1xx_dfp/1.2.0/SVD/STM32F103.svd",
+            "imagesAndSymbols": [
+                {
+                    "imageFileName": "C:/Users/Administrator/zy10a_build/Project.elf",
+                    "symbolFileName": "${workspaceFolder}/build/Project.elf"
+                }
+            ],
+            "verbose": false
+        },
+        {
+            "name": "(gdb) 启动",
+            "type": "cppdbg",
+            "request": "launch",
+            "program": "输入程序名称，例如 ${workspaceFolder}/a.exe",
+            "args": [],
+            "stopAtEntry": false,
+            "cwd": "${fileDirname}",
+            "environment": [],
+            "externalConsole": false,
+            "MIMode": "gdb",
+            "miDebuggerPath": "/path/to/gdb",
+            "setupCommands": [
+                {
+                    "description": "为 gdb 启用整齐打印",
+                    "text": "-enable-pretty-printing",
+                    "ignoreFailures": true
+                },
+                {
+                    "description": "将反汇编风格设置为 Intel",
+                    "text": "-gdb-set disassembly-flavor intel",
+                    "ignoreFailures": true
+                }
+            ]
+        },
+        {
+            "name": "(Windows) 启动",
+            "type": "cppvsdbg",
+            "request": "launch",
+            "program": "输入程序名称，例如 ${workspaceFolder}/a.exe",
+            "args": [],
+            "stopAtEntry": false,
+            "cwd": "${fileDirname}",
+            "environment": [],
+            "console": "internalConsole"
+        }
+    ]
+}
