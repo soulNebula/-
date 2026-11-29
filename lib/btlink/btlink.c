@@ -87,7 +87,7 @@ void BT_Init(void)
     s_speed = BT_SPEED_DEFAULT;
 
     Usart3_Init(USART3_BAUD);        /* 重复调用安全，真正初始化只做一次 */
-    Usart3_WriteLine("#LINK ready"); /* 只发一次，上位机看到这行说明链路正常 */
+    Usart3_WriteLine("{\"e\":\"LINK\",\"ready\":1}"); /* 只发一次，上位机看到这行说明链路正常 */
 }
 
 void BT_Poll(void)

@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 import time
 
@@ -30,30 +31,31 @@ CMD = {
 DIR = {"L": "左", "R": "右", "-": ""}
 
 
-def fmt_frame(parts: list[str]) -> str:
-    """T,时间戳,mode,cmd,spd,dist,oL,oR,ang,dir"""
-    ts, mode, cmd, spd, dist, ol, orr, ang, d = parts[1:10]
+def fmt_frame(d: dict) -> str:
+    """周期 JSON 帧：t/mode/cmd/spd/dist/oL/oR/ang/dir/light/adc"""
+    light = "亮" if d.get("light", 0) else "灭"
     return (
-        f"[{ts}] {MODE.get(mode, mode):4} "
-        f"指令 {CMD.get(cmd, cmd):6} 速度 {spd:>3} "
-        f"距离 {float(dist):6.1f} cm  左右避障 {ol}/{orr}  "
-        f"角度 {ang:>3}°{DIR.get(d, '')}"
+        f"[{d.get('t','')}] {MODE.get(d.get('mode',''), d.get('mode','')):4} "
+        f"指令 {CMD.get(d.get('cmd',''), d.get('cmd','')):6} 速度 {d.get('spd',0):>3} "
+        f"距离 {float(d.get('dist',-1)):6.1f} cm  避障 {d.get('oL',0)}/{d.get('oR',0)}  "
+        f"角度 {d.get('ang',0):>3}°{DIR.get(d.get('dir',''), '')}  "
+        f"车灯 {light}  光敏ADC {d.get('adc',0)}"
     )
 
 
-def fmt_event(parts: list[str]) -> str:
-    """E,时间戳,OBST,L / CLEAR,R / TURN,dir,deg"""
-    ts = parts[1]
-    what = parts[2]
-    t = f"[{ts}] "
-
-    if what == "OBST":
-        return t + ("左避障触发 ⚠" if parts[3] == "L" else "右避障触发 ⚠")
-    if what == "CLEAR":
-        return t + ("左避障解除" if parts[3] == "L" else "右避障解除")
-    if what == "TURN":
-        return t + f"转弯结束：向{DIR.get(parts[3], parts[3])}转了 {parts[4]}°"
-    return t + ",".join(parts[2:])
+def fmt_event(d: dict) -> str:
+    """事件 JSON 帧：e=OBST/CLEAR(side) / TURN(dir,deg) / HELLO"""
+    tt = f"[{d.get('t','')}] "
+    e = d.get("e", "")
+    if e == "OBST":
+        return tt + ("左避障触发 ⚠" if d.get("side") == "L" else "右避障触发 ⚠")
+    if e == "CLEAR":
+        return tt + ("左避障解除" if d.get("side") == "L" else "右避障解除")
+    if e == "TURN":
+        return tt + f"转弯结束：向{DIR.get(d.get('dir',''), d.get('dir',''))}转了 {d.get('deg',0)}°"
+    if e == "HELLO":
+        return tt + "遥测链路已连接"
+    return tt + json.dumps(d, ensure_ascii=False)
 
 
 def main() -> int:
@@ -87,15 +89,20 @@ def main() -> int:
                 print(line)
                 continue
 
-            parts = line.split(",")
             try:
-                if parts[0] == "T" and len(parts) >= 10:
-                    print(fmt_frame(parts))
-                elif parts[0] == "E" and len(parts) >= 3:
-                    print(fmt_event(parts))
+                d = json.loads(line)
+            except json.JSONDecodeError:
+                print("?", line)          # OK / ERR / PONG 等非 JSON 回复
+                continue
+
+            try:
+                if "spd" in d:            # 周期帧
+                    print(fmt_frame(d))
+                elif "e" in d:            # 事件帧 / HELLO
+                    print(fmt_event(d))
                 else:
-                    print("?", line)      # READY / OK / PONG 等
-            except (ValueError, IndexError):
+                    print("?", line)
+            except (ValueError, KeyError, TypeError):
                 print("?", line)
     except KeyboardInterrupt:
         print("\n[OK] 已退出")

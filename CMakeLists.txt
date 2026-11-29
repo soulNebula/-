@@ -87,6 +87,7 @@ set(DRIVER_SOURCES
   lib/voice/voice.c
   lib/state/carstate.c
   lib/light/light.c
+  lib/beep/beep.c
   lib/power/battery.c
   lib/display/LEDSEG.c
   lib/remote/Incontrol.c
@@ -124,6 +125,7 @@ target_include_directories(${PROJECT_NAME} PRIVATE
   lib/btlink
   lib/voice
   lib/state
+  lib/beep
   lib/light
   lib/power
   lib/display

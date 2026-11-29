@@ -11,10 +11,11 @@
 | 启动 / 停车 / 再启动 | 按键 PA15 | 上电待机（电机不动），按一次开始跑；运行中再按 = 停车并回到待机；再按继续 |
 | 红外避障 | `Robot_Avoidance()` | 无障碍直行；任一侧探到障碍 → 刹车 200 ms → 后退 1 s → 原地右转（步进 30 ms，最多 7.2 s） |
 | 超声波测距 + 速度分级 | `ultrasonic()` / `Update_Speed_Scale()` | 每轮测一次（2 次采样，约 40~60 ms）：**> 30 cm 全速 / 15~30 cm 降速 50% / < 15 cm 急停**，同时从 USART1 打印 |
-| 蓝牙遥测 | `lib/telemetry/telemetry.c` | 每 200 ms 通过 USART3（**115200**）上报，**每帧带时间戳**：超声波距离 / 速度系数 / 当前指令 / 左右避障触发 / 转弯角度，格式见 [docs/蓝牙数据协议.md](docs/蓝牙数据协议.md) |
+| 蓝牙遥测 | `lib/telemetry/telemetry.c` | 每 200 ms 通过 USART3（**9600**）上报一帧 **JSON**，带时间戳：模式 / 指令 / 速度 / 距离 / 左右避障 / 转弯角度 / **车灯状态 / 光敏 ADC**，格式见 [docs/蓝牙数据协议.md](docs/蓝牙数据协议.md) |
 | 蓝牙遥控命令 | `lib/btlink/btlink.c` | 手机发 `F/B/L/R/X/Y/S/Vnn` 手动控制小车；2 s 无命令自动交回自动避障 |
-| 语音控制 | `lib/voice/voice.c` | SU-03T 经 USART2（9600）识别：前进/后退/左右/停止/加减速/开关灯/自动-手动/查询电量与距离，并播报；协议见 [docs/语音模块协议.md](docs/语音模块协议.md) |
-| 车灯 / 自动灯光 | `lib/light/`、`lib/sensor/lightsensor.c` | 车灯 PB0（高电平亮）；光敏 AO 接 PA4，自动模式下**暗开灯、亮灭灯**，语音手动开关灯会临时接管 |
+| 语音控制 | `lib/voice/voice.c` | SU-03T 经 USART2（9600）：前进/后退/左右/原地转/停止/加减速/**开关车灯**/自动-手动；**加减速立即生效**。查询电量与距离改为**串口输出**（不走喇叭）。协议见 [docs/语音模块协议.md](docs/语音模块协议.md)，烧录见 [docs/语音模块烧录操作清单.md](docs/语音模块烧录操作清单.md) |
+| 车灯 / 自动灯光 | `lib/light/`、`lib/sensor/lightsensor.c` | 车灯 **PC13 = 右灯、PB1 = 左灯**（高电平亮，各串 220 Ω）；光敏 AO 接 PA4，**待机和自动模式下都**按环境明暗开关灯，语音手动开关灯会临时接管 |
+| 蜂鸣器 | `lib/beep/` | **PB0**（高电平响），上电默认关；遇障短鸣 40 ms 提示（替代语音播报，`BEEP_ON_OBSTACLE` 可关） |
 | 电量检测 | `lib/power/` | PA5 分压，**默认关闭**（等 10k+2k 电阻，接好后改 `BATTERY_ENABLE 1`） |
 | 红外循迹 | `lib/sensor/Irtracking.c` + `Robot_LineTrack()` | **暂时停用**（`TRACK_ENABLE 0`：循迹模块焊接时 VCC/GND 短路，修复前不接）。修好后改回 1 即恢复 |
 
@@ -33,7 +34,9 @@
 │   ├── 烧录说明.md
 │   ├── ESP8266协议方案.md     # 已归档（模块已撤掉）
 │   ├── 蓝牙数据协议.md
-│   └── 语音模块协议.md
+│   ├── 语音模块协议.md
+│   ├── 语音模块烧录操作清单.md  # 平台配置 + 烧录步骤
+│   └── 需求完成度.md            # ★ 甲方需求逐条对照（含遗留问题）
 ├── env/                        # 【环境文件】只影响“怎么编译”
 │   ├── toolchain/arm-none-eabi.cmake      # 交叉编译器/工具链
 │   ├── startup/startup_stm32f10x_md.S     # GCC 版启动文件
@@ -164,7 +167,7 @@ iconv -f UTF-8 -t GBK src/main.c > src/main_gbk.tmp && mv src/main_gbk.tmp src/m
 ## 七、已知限制
 
 - 蓝牙上报的“转弯角度”是按时间×角速度**估算**的（本车无陀螺仪/编码器），系数在 `lib/telemetry/telemetry.h` 里标定；
-- USART3（PB10/PB11）专供蓝牙，波特率 115200 在 `lib/comm/usart3.h`；
+- USART3（PB10/PB11）专供蓝牙，波特率 **9600** 在 `lib/comm/usart3.h`（匹配 JDY-31 出厂默认）；
 - 电机采用**软启动**（起步 64 ms 爬坡），降低 6 节电池供电时的启动冲击电流；
 - 超声波测一轮约 40~60 ms（2 次采样），这期间主循环是阻塞的，急停响应也在这个量级；
 - 避障的长动作（后退 1 s、旋转最长 7.2 s）是阻塞的，期间网络命令会被丢弃；
@@ -177,4 +180,6 @@ iconv -f UTF-8 -t GBK src/main.c > src/main_gbk.tmp && mv src/main_gbk.tmp src/m
 - [docs/烧录说明.md](docs/烧录说明.md)：编译环境、ST-Link / 串口 ISP、VSCode 任务、排错
 - [docs/蓝牙数据协议.md](docs/蓝牙数据协议.md)：蓝牙接线、数据帧字段、角度标定、手机端查看方法
 - [docs/语音模块协议.md](docs/语音模块协议.md)：SU-03T 接线、平台命令词配置、播报词条、扩展方法
+- [docs/语音模块烧录操作清单.md](docs/语音模块烧录操作清单.md)：智能公元平台配置 + USB-TTL 烧录全流程
+- [docs/需求完成度.md](docs/需求完成度.md)：**甲方 6 项需求逐条对照、遗留问题、现场验收步骤**
 - [docs/ESP8266协议方案.md](docs/ESP8266协议方案.md)：**已归档**（8266 模块已撤掉，仅作历史参考）

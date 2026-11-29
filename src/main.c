@@ -7,7 +7,8 @@
 #include "Key.h"                        // 按键模块
 #include "btlink.h"                      // 蓝牙下行命令（手机发字母遥控小车）
 #include "voice.h"                       // SU-03	T 语音模块（USART2）
-#include "light.h"                       // 车灯（PB0）
+#include "light.h"                       // 车灯（PC13右/PB1左）
+#include "beep.h"                        // 蜂鸣器（PB0，默认关）
 #include "battery.h"                     // 电池电压检测（PA5 分压）
 #include "Irtracking.h"                  // 红外循迹（PB12/PB13）
 #include "lightsensor.h"                 // 光敏 AO（PA4 / ADC1_IN4）
@@ -47,7 +48,13 @@ CarState_t Car_GetState(void)
 #define BACK_TIME        1000           // 检测到障碍物后的后退时间
 #define SPIN_STEP_TIME   30             // 原地旋转时每一小步的持续时间
 #define SPIN_MAX_STEPS   240            // 原地旋转的最大步数，防止一直打转（约 30ms×240=7.2s）
-#define TRACK_ENABLE     0              // 0 = 暂停循迹
+#define TRACK_ENABLE     0              // 0 = 暂停循迹（等新循迹模块到货后改 1）
+
+// 避障确认：连续采样多次、至少命中 N 次才算真障碍，滤掉探头瞬时误判
+#define OBST_SAMPLES     3              // 采样次数
+#define OBST_HITS        2              // 至少命中几次
+#define OBST_SAMPLE_MS   4              // 每次采样间隔
+#define BEEP_ON_OBSTACLE 1              // 1 = 遇障蜂鸣器短鸣（替代语音播报，不依赖平台配置）
 
 // 超声波
 #define DIST_STOP_CM     15.0f          // 小于 15cm：急停
@@ -112,11 +119,28 @@ static void Robot_LineTrack(uint8_t spd)
 }
 #endif
 
+/* 带滤波的避障判定：连续采样，多数命中才认。
+ * 输出 *pL/*pR：1 = 无障碍，0 = 有障碍；返回值 1 = 至少一侧有障碍。 */
+static uint8_t Obstacle_Scan(uint8_t *pL, uint8_t *pR)
+{
+	uint8_t i, lh = 0, rh = 0;
+
+	for (i = 0; i < OBST_SAMPLES; i++)
+	{
+		if (Left_Irobstacle_Get() == 0)  lh++;
+		if (Right_Irobstacle_Get() == 0) rh++;
+		if (i + 1 < OBST_SAMPLES) Delay_ms(OBST_SAMPLE_MS);
+	}
+
+	*pL = (lh >= OBST_HITS) ? 0 : 1;
+	*pR = (rh >= OBST_HITS) ? 0 : 1;
+	return (uint8_t)((*pL == 0 || *pR == 0) ? 1 : 0);
+}
+
 // 红外避障处理函数(1: 无障碍 , 0: 有障碍)
 void Robot_Avoidance(void)
 {
-	uint8_t L = Left_Irobstacle_Get();		// 左侧数据
-	uint8_t R = Right_Irobstacle_Get(); 	// 右侧数据
+	uint8_t L, R;
 	uint16_t guard;                      	// 原地旋转步数计数器
 
 	Check_Stop_Key();
@@ -127,7 +151,7 @@ void Robot_Avoidance(void)
 		return;
 	}
 
-	if (L == 1 && R == 1)
+	if (!Obstacle_Scan(&L, &R))            // 滤波后判定：多数采样都无遮挡才走
 	{
 		uint8_t spd;
 		if (g_speed_scale == 0)          // 超声波 < 15cm：急停
@@ -152,7 +176,12 @@ void Robot_Avoidance(void)
 	// 's'刹车	'B'后腿
 	// 以下为检测到障碍物逻辑(左或右至少一侧有障碍时的处理逻辑) 
 	Telemetry_SetMotion('S', 0);
-	Voice_ReportObstacle();		// 播报
+#if BEEP_ON_OBSTACLE
+	Beep_On();                   // 遇障短鸣一声（模块平台没配播报词条时用它提示）
+	Delay_ms(40);
+	Beep_Off();
+#endif
+	Voice_ReportObstacle();		// 播报（平台配了 SAY_OBST 才会响）
 	makerobo_brake(200);
 
 	Telemetry_SetMotion('B', AVOID_SPEED);
@@ -182,13 +211,25 @@ void Robot_Avoidance(void)
 static void AutoLight_Update(void)
 {
 	static uint32_t last_ms = 0;
+	static uint8_t  print_cnt = 0;
 	uint32_t now = Usart3_Millis();
+	uint16_t adc;
 
 	if ((uint32_t)(now - last_ms) < 300) return;
 	last_ms = now;
 
+	adc = LightSensor_Raw();
 	if (LightSensor_IsDark()) Light_On();
 	else                      Light_Off();
+
+	/* 每 2 秒打印一次光敏 ADC 和灯状态，方便标定 LIGHT_DARK_TH（USART1 115200） */
+	if (++print_cnt >= 7)
+	{
+		print_cnt = 0;
+		printf("light: adc=%u th=%u dark=%d lamp=%s\r\n",
+		       adc, LIGHT_DARK_TH, LightSensor_IsDark(),
+		       GPIO_ReadOutputDataBit(GPIOC, GPIO_Pin_13) ? "ON" : "OFF");
+	}
 }
 
 // 超声波模块, 返回 -1 表示 ECHO 超时
@@ -227,7 +268,8 @@ int main(void)
 	Usart3_Init(USART3_BAUD);            // USART3：蓝牙 HC-05/JDY-31（PB10/PB11），9600 8N1
 	BT_Init();                           // 蓝牙命令解析（手机发 F/B/L/R/X/Y/S/Vnn 遥控）
 	Voice_Init();                        // 语音模块（USART2，9600）：识别命令 + 播报
-	Light_Init();                        // 车灯 PB0，上电默认灭
+	Light_Init();                        // 车灯 PC13(右)/PB1(左)，上电默认灭
+	Beep_Init();                         // 蜂鸣器 PB0，上电默认关（与车灯已分开）
 	LightSensor_Init();                  // 光敏 AO：PA4 / ADC1_IN4
 	Battery_Init();                      // 电池电压检测（PA5 分压）
 	Telemetry_Init();                    // 蓝牙遥测：距离/速度/指令/避障/转弯角度
@@ -243,6 +285,7 @@ int main(void)
 		{
 			Telemetry_Tick();            // 待机期间也持续上报
 			Voice_Poll(0);               // 待机时只响应“询问电量/距离”等，不响应动作命令
+			if (Light_AutoEnabled()) AutoLight_Update();  // 待机也按环境明暗自动开关灯（文档要求）
 		}
 		g_stop_request = 0;              // 清停车标志，开始运行
 		Telemetry_SetMode('A');          // 上报：自动避障模式
@@ -258,9 +301,9 @@ int main(void)
 			Telemetry_SetMode(manual ? 'M' : 'A');
 			Telemetry_Tick();            // 蓝牙遥测：周期帧 + 避障触发事件
 			if (!manual && Light_AutoEnabled()) AutoLight_Update();   // 自动灯光（暗亮/亮灭）
+			ultrasonic();                // 每轮都测距：手动模式下也要刷新距离，语音/蓝牙查询才准
 			if (!manual)                 // 手动（蓝牙/语音）时不跑自动避障
 			{
-				ultrasonic();            // 测一次距离并打印
 				Robot_Avoidance();       // 红外避障（前进/后退/转向）
 			}
 		}

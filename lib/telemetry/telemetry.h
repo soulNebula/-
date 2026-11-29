@@ -6,12 +6,14 @@
 /*
  * 蓝牙遥测（USART3 → HC-05 / JDY-31 → 手机）
  *
- * 每 TELEM_PERIOD_MS 发一帧 CSV，格式见 docs/蓝牙数据协议.md：
- *   T,<时间戳>,<mode>,<cmd>,<spd>,<dist>,<oL>,<oR>,<ang>,<dir>
- * 事件帧（边沿触发，不占周期帧位置）：
- *   E,<时间戳>,OBST,L / OBST,R / CLEAR,L / CLEAR,R / TURN,<dir>,<deg>
+ * 每 TELEM_PERIOD_MS 发一帧 JSON，格式见 docs/蓝牙数据协议.md：
+ *   {"t":"00:01:23.456","mode":"A","cmd":"F","spd":100,"dist":23.4,
+ *    "oL":0,"oR":0,"ang":45,"dir":"R","light":1,"adc":2261}
+ *   light = 车灯亮灭(1亮/0灭)，adc = 光敏电阻 ADC 原始值(0~4095)
+ * 事件帧（边沿触发）：
+ *   {"t":"...","e":"OBST","side":"L"} / CLEAR / {"e":"TURN","dir":"R","deg":90}
  *
- * <时间戳> = HH:MM:SS.mmm，上电起算（例：00:01:23.456），每帧都带。
+ * <t> = HH:MM:SS.mmm，上电起算（例：00:01:23.456），每帧都带。
  *
  * 转弯角度是“按时间估算”，不是传感器实测（本车没有陀螺仪/编码器）：
  *   角度 += 角速度(°/ms) × 持续时间(ms) × 速度系数/100
@@ -35,6 +37,12 @@ void Telemetry_SetMotion(char cmd, uint8_t speed);
 
 /* 周期调度：主循环里调用，Delay_ms 的 1ms 钩子里也会调用（保证长动作期间不断流） */
 void Telemetry_Tick(void);
+
+/* 语音/蓝牙“查询”应答：直接发一帧 JSON 事件到蓝牙串口
+ *   {"t":"...","e":"BATT","level":2,"volt":8.10}
+ *   {"t":"...","e":"DIST","cm":23.4} */
+void Telemetry_ReportBattery(uint8_t level, float volts);
+void Telemetry_ReportDistance(float cm);
 
 /* 供 carstate / 业务逻辑读取当前状态 */
 char     Telemetry_GetCmd(void);

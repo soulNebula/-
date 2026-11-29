@@ -2,6 +2,8 @@
 #include "usart3.h"
 #include "Irobstacle.h"
 #include "Delay.h"
+#include "light.h"
+#include "lightsensor.h"
 
 /* ======================= 内部状态 ======================= */
 static char     s_mode  = 'I';
@@ -81,58 +83,82 @@ static char turn_dir(char c)
     return '-';
 }
 
-static void put_head(char *b, uint8_t *pn, char kind, uint32_t ms)
+/* JSON 字符串写入（不含引号，调用处自行加） */
+static uint8_t put_str(char *b, uint8_t n, const char *s)
 {
-    uint8_t n = 0;
-    b[n++] = kind;
-    b[n++] = ',';
-    n = put_ts(b, n, ms);      /* 每帧都带 HH:MM:SS.mmm 时间戳 */
-    b[n++] = ',';
-    *pn = n;
+    while (*s) { b[n++] = *s++; }
+    return n;
 }
 
+/* JSON 帧头：{"t":"HH:MM:SS.mmm", */
+static uint8_t put_head(char *b, uint8_t n, uint32_t ms)
+{
+    n = put_str(b, n, "{\"t\":\"");
+    n = put_ts(b, n, ms);
+    n = put_str(b, n, "\",");
+    return n;
+}
+
+/* 事件帧：{"t":"...","e":"OBST","side":"L"} */
 static void send_event(uint32_t ms, const char *what)
 {
-    char b[56];
-    uint8_t n;
+    char b[72];
+    uint8_t n = 0;
 
-    put_head(b, &n, 'E', ms);
-    while (*what) { b[n++] = *what++; }
+    n = put_head(b, n, ms);
+    n = put_str(b, n, "\"e\":\"");
+    n = put_str(b, n, what);
+    n = put_str(b, n, "\"}");
     b[n++] = '\n';
     b[n] = '\0';
     Usart3_Write(b);
 }
 
+/* 转弯结束事件：{"t":"...","e":"TURN","dir":"R","deg":90} */
 static void send_turn_event(uint32_t ms, char dir, uint32_t mdeg)
 {
-    char b[56];
-    uint8_t n;
+    char b[72];
+    uint8_t n = 0;
 
-    put_head(b, &n, 'E', ms);
-    b[n++] = 'T'; b[n++] = 'U'; b[n++] = 'R'; b[n++] = 'N'; b[n++] = ',';
+    n = put_head(b, n, ms);
+    n = put_str(b, n, "\"e\":\"TURN\",\"dir\":\"");
     b[n++] = dir;
-    b[n++] = ',';
+    n = put_str(b, n, "\",\"deg\":");
     n = put_u32(b, n, mdeg / 1000U);
+    n = put_str(b, n, "}");
     b[n++] = '\n';
     b[n] = '\0';
     Usart3_Write(b);
 }
 
-/* 周期状态帧：T,ms,mode,cmd,spd,dist,oL,oR,ang,dir */
+/* 周期状态帧：
+ * {"t":"...","mode":"A","cmd":"F","spd":100,"dist":23.4,
+ *  "oL":0,"oR":0,"ang":45,"dir":"R","light":1,"adc":2261} */
 static void send_frame(uint32_t ms)
 {
-    char b[72];
-    uint8_t n;
+    char b[160];
+    uint8_t n = 0;
 
-    put_head(b, &n, 'T', ms);
-    b[n++] = s_mode;  b[n++] = ',';
-    b[n++] = s_cmd;   b[n++] = ',';
-    n = put_u32(b, n, (uint32_t)s_speed); b[n++] = ',';
-    n = put_dist(b, n, s_dist);          b[n++] = ',';
-    b[n++] = (char)('0' + s_prev_l);     b[n++] = ',';
-    b[n++] = (char)('0' + s_prev_r);     b[n++] = ',';
-    n = put_u32(b, n, s_angle_mdeg / 1000U); b[n++] = ',';
+    n = put_head(b, n, ms);
+    n = put_str(b, n, "\"mode\":\"");   b[n++] = s_mode;
+    n = put_str(b, n, "\",\"cmd\":\"");   b[n++] = s_cmd;
+    n = put_str(b, n, "\",\"spd\":");
+    n = put_u32(b, n, (uint32_t)s_speed);
+    n = put_str(b, n, ",\"dist\":");
+    n = put_dist(b, n, s_dist);
+    n = put_str(b, n, ",\"oL\":");
+    b[n++] = (char)('0' + s_prev_l);
+    n = put_str(b, n, ",\"oR\":");
+    b[n++] = (char)('0' + s_prev_r);
+    n = put_str(b, n, ",\"ang\":");
+    n = put_u32(b, n, s_angle_mdeg / 1000U);
+    n = put_str(b, n, ",\"dir\":\"");
     b[n++] = turn_dir(s_cmd);
+    n = put_str(b, n, "\",\"light\":");
+    b[n++] = (char)('0' + Light_IsOn());
+    n = put_str(b, n, ",\"adc\":");
+    n = put_u32(b, n, (uint32_t)LightSensor_Raw());
+    n = put_str(b, n, "}");
     b[n++] = '\n';
     b[n] = '\0';
     Usart3_Write(b);
@@ -152,7 +178,7 @@ void Telemetry_Init(void)
     s_last_tx_ms   = s_last_tick_ms;
     s_start_ms     = s_last_tick_ms;
 
-    Usart3_WriteLine("#TEL v1,period=200ms");
+    Usart3_WriteLine("{\"e\":\"HELLO\",\"tel\":1,\"period\":200}");
 }
 
 void Telemetry_SetMode(char mode)
@@ -232,6 +258,37 @@ void Telemetry_Tick(void)
         s_last_tx_ms = now;
         send_frame(now);
     }
+}
+
+/* ======================= 查询应答（不占用喇叭） ======================= */
+void Telemetry_ReportBattery(uint8_t level, float volts)
+{
+    char b[96];
+    uint8_t n = 0;
+
+    n = put_head(b, n, Usart3_Millis());
+    n = put_str(b, n, "\"e\":\"BATT\",\"level\":");
+    n = put_u32(b, n, (uint32_t)level);
+    n = put_str(b, n, ",\"volt\":");
+    n = put_dist(b, n, volts);
+    n = put_str(b, n, "}");
+    b[n++] = '\n';
+    b[n] = '\0';
+    Usart3_Write(b);
+}
+
+void Telemetry_ReportDistance(float cm)
+{
+    char b[72];
+    uint8_t n = 0;
+
+    n = put_head(b, n, Usart3_Millis());
+    n = put_str(b, n, "\"e\":\"DIST\",\"cm\":");
+    n = put_dist(b, n, cm);
+    n = put_str(b, n, "}");
+    b[n++] = '\n';
+    b[n] = '\0';
+    Usart3_Write(b);
 }
 
 /* ======================= 状态查询接口 ======================= */

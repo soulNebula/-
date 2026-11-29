@@ -31,6 +31,17 @@ void LightSensor_Init(void)
     while (ADC_GetResetCalibrationStatus(ADC1));
     ADC_StartCalibration(ADC1);
     while (ADC_GetCalibrationStatus(ADC1));
+
+    /* 上电后按当前环境强制判定一次初值，避免初始落在回差区间内一直判“亮” */
+    {
+        uint16_t raw0 = LightSensor_Raw();
+#if LIGHT_SENSOR_INVERT
+        uint16_t v0 = (uint16_t)(4095U - raw0);
+#else
+        uint16_t v0 = raw0;
+#endif
+        s_dark = (v0 < LIGHT_DARK_TH) ? 1 : 0;
+    }
 }
 
 uint16_t LightSensor_Raw(void)

@@ -6,6 +6,7 @@
 #include "battery.h"
 #include "telemetry.h"
 #include <string.h>
+#include <stdio.h>
 
 /* ======================= 可调参数 ======================= */
 #define VOICE_MANUAL_TIMEOUT_MS  15000   /* 手动锁存：15 秒没新语音命令回自动 */
@@ -45,17 +46,35 @@ static void manual_refresh(void)
 }
 
 /* ======================= 语音动作 ======================= */
-static void on_forward(void)  { makerobo_run(s_speed, 0);        Telemetry_SetMotion('F', s_speed); manual_refresh(); }
-static void on_back(void)     { makerobo_back(s_speed, 0);       Telemetry_SetMotion('B', s_speed); manual_refresh(); }
-static void on_left(void)     { makerobo_Left(s_speed, 0);       Telemetry_SetMotion('L', s_speed); manual_refresh(); }
-static void on_right(void)    { makerobo_Right(s_speed, 0);      Telemetry_SetMotion('R', s_speed); manual_refresh(); }
-static void on_spin_l(void)   { makerobo_Spin_Left(s_speed, 0);  Telemetry_SetMotion('X', s_speed); manual_refresh(); }
-static void on_spin_r(void)   { makerobo_Spin_Right(s_speed, 0); Telemetry_SetMotion('Y', s_speed); manual_refresh(); }
+/* 记录当前动作，便于“加速/减速”立刻按新速度重放，而不是等下一句命令 */
+static uint8_t s_cur_act;   /* 1=F 2=B 3=L 4=R 5=X 6=Y 0=停 */
+
+static void reapply_action(void)
+{
+    switch (s_cur_act)
+    {
+    case 1: makerobo_run(s_speed, 0);        Telemetry_SetMotion('F', s_speed); break;
+    case 2: makerobo_back(s_speed, 0);       Telemetry_SetMotion('B', s_speed); break;
+    case 3: makerobo_Left(s_speed, 0);       Telemetry_SetMotion('L', s_speed); break;
+    case 4: makerobo_Right(s_speed, 0);      Telemetry_SetMotion('R', s_speed); break;
+    case 5: makerobo_Spin_Left(s_speed, 0);  Telemetry_SetMotion('X', s_speed); break;
+    case 6: makerobo_Spin_Right(s_speed, 0); Telemetry_SetMotion('Y', s_speed); break;
+    default: break;
+    }
+}
+
+static void on_forward(void)  { s_cur_act = 1; makerobo_run(s_speed, 0);        Telemetry_SetMotion('F', s_speed); manual_refresh(); }
+static void on_back(void)     { s_cur_act = 2; makerobo_back(s_speed, 0);       Telemetry_SetMotion('B', s_speed); manual_refresh(); }
+static void on_left(void)     { s_cur_act = 3; makerobo_Left(s_speed, 0);       Telemetry_SetMotion('L', s_speed); manual_refresh(); }
+static void on_right(void)    { s_cur_act = 4; makerobo_Right(s_speed, 0);      Telemetry_SetMotion('R', s_speed); manual_refresh(); }
+static void on_spin_l(void)   { s_cur_act = 5; makerobo_Spin_Left(s_speed, 0);  Telemetry_SetMotion('X', s_speed); manual_refresh(); }
+static void on_spin_r(void)   { s_cur_act = 6; makerobo_Spin_Right(s_speed, 0); Telemetry_SetMotion('Y', s_speed); manual_refresh(); }
 
 static void on_stop(void)
 {
     makerobo_brake(0);
     Telemetry_SetMotion('S', 0);
+    s_cur_act = 0;
     s_manual = 1;                 /* 停车后保持手动，避免自动避障又把车开走 */
     s_last_cmd_ms = Usart3_Millis();
     Voice_Say("SAY_OK");
@@ -65,14 +84,16 @@ static void on_spd_up(void)
 {
     s_speed = (uint8_t)((s_speed + VOICE_SPEED_STEP > VOICE_SPEED_MAX)
                         ? VOICE_SPEED_MAX : s_speed + VOICE_SPEED_STEP);
-    Voice_Say("SAY_OK");
+    reapply_action();             /* 立刻按新速度重放当前动作 */
+    manual_refresh();
 }
 
 static void on_spd_dn(void)
 {
     s_speed = (uint8_t)((s_speed < VOICE_SPEED_STEP + VOICE_SPEED_MIN)
                         ? VOICE_SPEED_MIN : s_speed - VOICE_SPEED_STEP);
-    Voice_Say("SAY_OK");
+    reapply_action();             /* 立刻按新速度重放当前动作 */
+    manual_refresh();
 }
 
 static void on_light_on(void)  { Light_AutoEnable(0); Light_On();  Voice_Say("SAY_OK"); }
@@ -91,20 +112,32 @@ static void on_mode_manual(void)
     Voice_Say("SAY_MANUAL");
 }
 
+/* 查询电量：结果走串口（调试口 USART1 + 蓝牙 JSON），不占用喇叭播报 */
 static void on_q_bat(void)
 {
-    switch (Battery_Level())
+    uint8_t lv = Battery_Level();
+    float   v  = Battery_Volts();
+    const char *txt;
+
+    switch (lv)
     {
-    case 2:  Voice_Say("SAY_BAT_H");  break;
-    case 1:  Voice_Say("SAY_BAT_M");  break;
-    case 0:  Voice_Say("SAY_BAT_L");  break;
-    default: Voice_Say("SAY_BAT_NA"); break;   /* 没接分压 */
+    case 2:  txt = "high";  break;
+    case 1:  txt = "mid";   break;
+    case 0:  txt = "low";   break;
+    default: txt = "n/a(no divider)"; break;
     }
+
+    printf("battery: level=%u %s, volt=%.2fV\r\n", (unsigned)lv, txt, (double)v);
+    Telemetry_ReportBattery(lv, v);
 }
 
+/* 查询距离：结果走串口（调试口 USART1 + 蓝牙 JSON），不占用喇叭播报 */
 static void on_q_dist(void)
 {
-    Voice_SayDistance(s_dist);
+    if (s_dist < 0.0f) printf("distance: timeout\r\n");
+    else               printf("distance: %.2f cm\r\n", (double)s_dist);
+
+    Telemetry_ReportDistance(s_dist);
 }
 
 /* ======================= 命令表（扩展就在这里加一行） ======================= */
@@ -196,6 +229,7 @@ void Voice_Reset(void)
 {
     s_manual = 0;
     s_allow_motion = 0;
+    s_cur_act = 0;
 }
 
 void Voice_SetDistance(float cm)
