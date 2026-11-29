@@ -1,26 +1,26 @@
 #include "stm32f10x.h"                  // Device header
 #include "PWM.h"
 #include "Delay.h"
-// »úÆ÷ÈË³õÊ¼»¯
+// æœºå™¨äººåˆå§‹åŒ–
 void robot_Init(void)
 {
 	PWM_Init(); 
 }
 
-//ËÄÂ·PWM¿ØÖÆËÙ¶Èµ÷½Ú
+//å››è·¯PWMæ§åˆ¶é€Ÿåº¦è°ƒèŠ‚
 /* Soft start: when starting from rest, ramp PWM 0 -> target in 8 steps (~64ms).
  * Lowers inrush current (safer on 6xAA). Brake (all zero) stays immediate. */
-/* ×óÓÒµç»ú¾ø¶Ô×ªËÙĞ£×¼ÏµÊı£¨0~1£¬²»¿É´óÓÚ 1£©¡£
- * µç»ú×Ü×ªËÙ = ¾ø¶Ô×ªËÙ ¡Á g_speed_scale£¨±ÜÕÏÔËĞĞÊ±ÔÙ³Ë AVOID_SPEED£©¡£
- * ×óÂÖÆ«Âı¸øÂú 1.0£¬ÓÒÂÖÆ«¿ì½µµ½ 0.6£¬Á½ÂÖÊµ¼Ê×ªËÙÇ÷ÓÚÒ»ÖÂ£¬Ğ¡³µ×ßÖ±Ïß¡£ */
+/* å·¦å³ç”µæœºç»å¯¹è½¬é€Ÿæ ¡å‡†ç³»æ•°ï¼ˆ0~1ï¼Œä¸å¯å¤§äº 1ï¼‰ã€‚
+ * ç”µæœºæ€»è½¬é€Ÿ = ç»å¯¹è½¬é€Ÿ Ã— g_speed_scaleï¼ˆé¿éšœè¿è¡Œæ—¶å†ä¹˜ AVOID_SPEEDï¼‰ã€‚
+ * å·¦è½®åæ…¢ç»™æ»¡ 1.0ï¼Œå³è½®åå¿«é™åˆ° 0.6ï¼Œä¸¤è½®å®é™…è½¬é€Ÿè¶‹äºä¸€è‡´ï¼Œå°è½¦èµ°ç›´çº¿ã€‚ */
 float g_abs_speed_left  = 1.0f;
 float g_abs_speed_right = 1.0f;
 
-/* ×îµÍÕ¼¿Õ±È±£»¤£ºÏµÊıËõ·Åºó£¬Ö»Òª¸ÃÍ¨µÀĞèÊä³ö(·Ç 0)¾Í²»µÍÓÚ´ËÖµ£¬
- * ±ÜÃâµÍµçÑ¹ÏÂÓÒÂÖ(ÏµÊı 0.6)´ø²»¶¯µç»ú¡£Öµ 0 ±£³ÖÍ£×ª²»Ó°Ïì¡£ */
+/* æœ€ä½å ç©ºæ¯”ä¿æŠ¤ï¼šç³»æ•°ç¼©æ”¾åï¼Œåªè¦è¯¥é€šé“éœ€è¾“å‡º(é 0)å°±ä¸ä½äºæ­¤å€¼ï¼Œ
+ * é¿å…ä½ç”µå‹ä¸‹å³è½®(ç³»æ•° 0.6)å¸¦ä¸åŠ¨ç”µæœºã€‚å€¼ 0 ä¿æŒåœè½¬ä¸å½±å“ã€‚ */
 #define MOTOR_MIN_DUTY  40
 
-/* ÉèÖÃĞ£×¼ÏµÊı£¬²¢Ç¯ÖÆµ½ 0~1£¨¾ø¶Ô×ªËÙ²»µÃ´óÓÚ 1£© */
+/* è®¾ç½®æ ¡å‡†ç³»æ•°ï¼Œå¹¶é’³åˆ¶åˆ° 0~1ï¼ˆç»å¯¹è½¬é€Ÿä¸å¾—å¤§äº 1ï¼‰ */
 void Robot_SetAbsSpeed(float left, float right)
 {
       if (left  < 0.0f) left  = 0.0f; else if (left  > 1.0f) left  = 1.0f;
@@ -45,15 +45,15 @@ void robot_speed(uint8_t left1_speed,uint8_t left2_speed,uint8_t right1_speed,ui
       uint8_t any;
       uint8_t i;
 
-      /* °´×óÓÒÂÖ¾ø¶Ô×ªËÙĞ£×¼£ºÊµ¼ÊÕ¼¿Õ±È = ÏµÊı ¡Á ´«ÈëÕ¼¿Õ±È¡£
-       * ´«ÈëÕ¼¿Õ±ÈÔÚ main ÖĞÒÑº¬ g_speed_scale£¨±ÜÕÏÔËĞĞÊ±ÔÙ³Ë AVOID_SPEED£©£¬
-       * ÕâÀïÔÙ³Ë×óÓÒÏµÊı²¹³¥»úĞµ²îËÙ¡ª¡ªÖ±ĞĞ/ºóÍË/×ªÏò/Ò£¿ØÒ»ÂÉÉúĞ§¡£ */
+      /* æŒ‰å·¦å³è½®ç»å¯¹è½¬é€Ÿæ ¡å‡†ï¼šå®é™…å ç©ºæ¯” = ç³»æ•° Ã— ä¼ å…¥å ç©ºæ¯”ã€‚
+       * ä¼ å…¥å ç©ºæ¯”åœ¨ main ä¸­å·²å« g_speed_scaleï¼ˆé¿éšœè¿è¡Œæ—¶å†ä¹˜ AVOID_SPEEDï¼‰ï¼Œ
+       * è¿™é‡Œå†ä¹˜å·¦å³ç³»æ•°è¡¥å¿æœºæ¢°å·®é€Ÿâ€”â€”ç›´è¡Œ/åé€€/è½¬å‘/é¥æ§ä¸€å¾‹ç”Ÿæ•ˆã€‚ */
       left1_speed  = (uint8_t)(left1_speed  * g_abs_speed_left);
       left2_speed  = (uint8_t)(left2_speed  * g_abs_speed_left);
       right1_speed = (uint8_t)(right1_speed * g_abs_speed_right);
       right2_speed = (uint8_t)(right2_speed * g_abs_speed_right);
 
-      /* ×îµÍÕ¼¿Õ±È±£»¤£ºÓĞÊä³öµÄÍ¨µÀËõ·ÅºóÒ²±£Ö¤¿ÉÆô¶¯µÄÕ¼¿Õ±È */
+      /* æœ€ä½å ç©ºæ¯”ä¿æŠ¤ï¼šæœ‰è¾“å‡ºçš„é€šé“ç¼©æ”¾åä¹Ÿä¿è¯å¯å¯åŠ¨çš„å ç©ºæ¯” */
       if (left1_speed  && left1_speed  < MOTOR_MIN_DUTY) left1_speed  = MOTOR_MIN_DUTY;
       if (left2_speed  && left2_speed  < MOTOR_MIN_DUTY) left2_speed  = MOTOR_MIN_DUTY;
       if (right1_speed && right1_speed < MOTOR_MIN_DUTY) right1_speed = MOTOR_MIN_DUTY;
@@ -82,9 +82,9 @@ void robot_speed(uint8_t left1_speed,uint8_t left2_speed,uint8_t right1_speed,ui
       s_running = any ? 1 : 0;
 }
 
-// »ù±¾µÄÔË¶¯º¯Êı
-// »úÆ÷ÈËÇ°½ø
-void makerobo_run(int8_t speed,uint16_t time)  //Ç°½øº¯Êı
+// åŸºæœ¬çš„è¿åŠ¨å‡½æ•°
+// æœºå™¨äººå‰è¿›
+void makerobo_run(int8_t speed,uint16_t time)  //å‰è¿›å‡½æ•°
 {
       if(speed > 100)
 			{
@@ -95,18 +95,18 @@ void makerobo_run(int8_t speed,uint16_t time)  //Ç°½øº¯Êı
 				speed = 0;
 			}
 	    robot_speed(speed,0,speed,0);
-			Delay_ms(time);                 // Ê±¼äÎªºÁÃë
-			//robot_speed(0,0,0,0);           // »úÆ÷ÈËÍ£Ö¹
+			Delay_ms(time);                 // æ—¶é—´ä¸ºæ¯«ç§’
+			//robot_speed(0,0,0,0);           // æœºå™¨äººåœæ­¢
  
 }
 
-void makerobo_brake(uint16_t time) //É²³µº¯Êı
+void makerobo_brake(uint16_t time) //åˆ¹è½¦å‡½æ•°
 {
-		robot_speed(0,0,0,0);     // µç»úÍ£Ö¹ 
-		Delay_ms(time);          // Ê±¼äÎªºÁÃë   
+		robot_speed(0,0,0,0);     // ç”µæœºåœæ­¢ 
+		Delay_ms(time);          // æ—¶é—´ä¸ºæ¯«ç§’   
 }
 
-void makerobo_Left(int8_t speed,uint16_t time) //×ó×ªº¯Êı
+void makerobo_Left(int8_t speed,uint16_t time) //å·¦è½¬å‡½æ•°
 {
 	    if(speed > 100)
 			{
@@ -117,12 +117,12 @@ void makerobo_Left(int8_t speed,uint16_t time) //×ó×ªº¯Êı
 				speed = 0;
 			}
 		robot_speed(0,0,speed,0);
-		Delay_ms(time);                 //Ê±¼äÎªºÁÃë  
-	  //robot_speed(0,0,0,0);           // »úÆ÷ÈËÍ£Ö¹
+		Delay_ms(time);                 //æ—¶é—´ä¸ºæ¯«ç§’  
+	  //robot_speed(0,0,0,0);           // æœºå™¨äººåœæ­¢
 
 }
 
-void makerobo_Spin_Left(int8_t speed,uint16_t time) //×óĞı×ªº¯Êı
+void makerobo_Spin_Left(int8_t speed,uint16_t time) //å·¦æ—‹è½¬å‡½æ•°
 {
 		  if(speed > 100)
 			{
@@ -133,11 +133,11 @@ void makerobo_Spin_Left(int8_t speed,uint16_t time) //×óĞı×ªº¯Êı
 				speed = 0;
 			}  
 		robot_speed(0,speed,speed,0);
-		Delay_ms(time);                    //Ê±¼äÎªºÁÃë 
-    //robot_speed(0,0,0,0);           // »úÆ÷ÈËÍ£Ö¹			
+		Delay_ms(time);                    //æ—¶é—´ä¸ºæ¯«ç§’ 
+    //robot_speed(0,0,0,0);           // æœºå™¨äººåœæ­¢			
 }
 
-void makerobo_Right(int8_t speed,uint16_t time) //ÓÒ×ªº¯Êı
+void makerobo_Right(int8_t speed,uint16_t time) //å³è½¬å‡½æ•°
 {
 	    if(speed > 100)
 			{
@@ -148,12 +148,12 @@ void makerobo_Right(int8_t speed,uint16_t time) //ÓÒ×ªº¯Êı
 				speed = 0;
 			}
 		robot_speed(speed,0,0,0);
-		Delay_ms(time);                 //Ê±¼äÎªºÁÃë  
-	  //robot_speed(0,0,0,0);           // »úÆ÷ÈËÍ£Ö¹
+		Delay_ms(time);                 //æ—¶é—´ä¸ºæ¯«ç§’  
+	  //robot_speed(0,0,0,0);           // æœºå™¨äººåœæ­¢
 
 }
 
-void makerobo_Spin_Right(int8_t speed,uint16_t time) //ÓÒĞı×ªº¯Êı
+void makerobo_Spin_Right(int8_t speed,uint16_t time) //å³æ—‹è½¬å‡½æ•°
 {
 		  if(speed > 100)
 			{
@@ -164,11 +164,11 @@ void makerobo_Spin_Right(int8_t speed,uint16_t time) //ÓÒĞı×ªº¯Êı
 				speed = 0;
 			}  
 		robot_speed(speed,0,0,speed);
-		Delay_ms(time);                    //Ê±¼äÎªºÁÃë 
-    //robot_speed(0,0,0,0);           // »úÆ÷ÈËÍ£Ö¹			
+		Delay_ms(time);                    //æ—¶é—´ä¸ºæ¯«ç§’ 
+    //robot_speed(0,0,0,0);           // æœºå™¨äººåœæ­¢			
 }
 
-void makerobo_back(int8_t speed,uint16_t time)  //ºóÍËº¯Êı
+void makerobo_back(int8_t speed,uint16_t time)  //åé€€å‡½æ•°
 {
       if(speed > 100)
 			{
@@ -179,7 +179,7 @@ void makerobo_back(int8_t speed,uint16_t time)  //ºóÍËº¯Êı
 				speed = 0;
 			}
 	    robot_speed(0,speed,0,speed);
-			Delay_ms(time);                 // Ê±¼äÎªºÁÃë
-			//robot_speed(0,0,0,0);           // »úÆ÷ÈËÍ£Ö¹
+			Delay_ms(time);                 // æ—¶é—´ä¸ºæ¯«ç§’
+			//robot_speed(0,0,0,0);           // æœºå™¨äººåœæ­¢
  
 }

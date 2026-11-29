@@ -1,10 +1,10 @@
 #ifndef __INCONTROL_H
 #define __INCONTROL_H
 
-void IRremote_Init(void);      // ºìÍâÒ£¿ØÆ÷³õÊ¼»¯
-uint8_t IRremote_Counttime();  // ºìÍâÒ£¿ØÆ÷¼ÆÊıÊ±¼ä
+void IRremote_Init(void);      // çº¢å¤–é¥æ§å™¨åˆå§‹åŒ–
+uint8_t IRremote_Counttime();  // çº¢å¤–é¥æ§å™¨è®¡æ•°æ—¶é—´
 
-//¶¨ÒåÈ«¾Ö±äÁ¿
+//å®šä¹‰å…¨å±€å˜é‡
 extern uint32_t IR_Receivecode;
 extern uint8_t  IR_Receiveflag;
 

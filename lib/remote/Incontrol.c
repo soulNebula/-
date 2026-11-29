@@ -1,19 +1,19 @@
 #include "stm32f10x.h"                  // Device header
 #include "Delay.h"
 
-//¶Ë¿Ú¶¨Òå
+//ç«¯å£å®šä¹‰
 #define IRED_PORT 			GPIOA  
 #define IRED_PIN 			  GPIO_Pin_8
 #define IRED_PORT_RCC		RCC_APB2Periph_GPIOA
 
-uint32_t IR_Receivecode;	  //¶¨ÒåÒ»¸ö32Î»Êý¾Ý±äÁ¿£¬±£´æ½ÓÊÕÂë
-uint8_t  IR_Receiveflag;   //¶¨ÒåÒ»¸ö8Î»Êý¾ÝµÄ±äÁ¿£¬ÓÃÓÚÖ¸Ê¾½ÓÊÕ±êÖ¾
+uint32_t IR_Receivecode;	  //å®šä¹‰ä¸€ä¸ª32ä½æ•°æ®å˜é‡ï¼Œä¿å­˜æŽ¥æ”¶ç 
+uint8_t  IR_Receiveflag;   //å®šä¹‰ä¸€ä¸ª8ä½æ•°æ®çš„å˜é‡ï¼Œç”¨äºŽæŒ‡ç¤ºæŽ¥æ”¶æ ‡å¿—
 
 /*******************************************************************************
-* º¯ Êý Ãû         : IRremote_Init
-* º¯Êý¹¦ÄÜ		     : ºìÍâ¶Ë¿Ú³õÊ¼»¯º¯Êý	  Ê±ÖÓ¶Ë¿Ú¼°Íâ²¿ÖÐ¶Ï³õÊ¼»¯ 
-* Êä    Èë         : ÎÞ
-* Êä    ³ö         : ÎÞ
+* å‡½ æ•° å         : IRremote_Init
+* å‡½æ•°åŠŸèƒ½		     : çº¢å¤–ç«¯å£åˆå§‹åŒ–å‡½æ•°	  æ—¶é’Ÿç«¯å£åŠå¤–éƒ¨ä¸­æ–­åˆå§‹åŒ– 
+* è¾“    å…¥         : æ— 
+* è¾“    å‡º         : æ— 
 *******************************************************************************/
 void IRremote_Init(void)
 {
@@ -21,51 +21,51 @@ void IRremote_Init(void)
 	EXTI_InitTypeDef EXTI_InitStructure;
 	NVIC_InitTypeDef NVIC_InitStructure;
 
-	/* ¿ªÆôGPIOÊ±ÖÓ¼°¹Ü½Å¸´ÓÃÊ±ÖÓ */
+	/* å¼€å¯GPIOæ—¶é’ŸåŠç®¡è„šå¤ç”¨æ—¶é’Ÿ */
 	RCC_APB2PeriphClockCmd(IRED_PORT_RCC|RCC_APB2Periph_AFIO,ENABLE);
 
-	GPIO_InitStructure.GPIO_Pin=IRED_PIN;                        //ºìÍâ½ÓÊÕ
+	GPIO_InitStructure.GPIO_Pin=IRED_PIN;                        //çº¢å¤–æŽ¥æ”¶
 	GPIO_InitStructure.GPIO_Mode=GPIO_Mode_IPU;
 	GPIO_Init(IRED_PORT,&GPIO_InitStructure);
 	
-	GPIO_EXTILineConfig(GPIO_PortSourceGPIOA, GPIO_PinSource8); //Ñ¡ÔñGPIO¹Ü½ÅÓÃ×÷Íâ²¿ÖÐ¶ÏÏßÂ·
+	GPIO_EXTILineConfig(GPIO_PortSourceGPIOA, GPIO_PinSource8); //é€‰æ‹©GPIOç®¡è„šç”¨ä½œå¤–éƒ¨ä¸­æ–­çº¿è·¯
 	EXTI_ClearITPendingBit(EXTI_Line8);
 	
-	/* ÉèÖÃÍâ²¿ÖÐ¶ÏµÄÄ£Ê½ */ 
+	/* è®¾ç½®å¤–éƒ¨ä¸­æ–­çš„æ¨¡å¼ */ 
 	EXTI_InitStructure.EXTI_Line=EXTI_Line8;
 	EXTI_InitStructure.EXTI_Mode=EXTI_Mode_Interrupt;
 	EXTI_InitStructure.EXTI_Trigger=EXTI_Trigger_Falling;
 	EXTI_InitStructure.EXTI_LineCmd=ENABLE;
 	EXTI_Init(&EXTI_InitStructure); 
 
-	/* ÉèÖÃNVIC²ÎÊý */
-	NVIC_InitStructure.NVIC_IRQChannel = EXTI9_5_IRQn;   //´ò¿ªÈ«¾ÖÖÐ¶Ï
-	NVIC_InitStructure.NVIC_IRQChannelPreemptionPriority = 0; //ÇÀÕ¼ÓÅÏÈ¼¶Îª0
-	NVIC_InitStructure.NVIC_IRQChannelSubPriority = 1; 	 //ÏìÓ¦ÓÅÏÈ¼¶Îª1
-	NVIC_InitStructure.NVIC_IRQChannelCmd = ENABLE;   //Ê¹ÄÜ
+	/* è®¾ç½®NVICå‚æ•° */
+	NVIC_InitStructure.NVIC_IRQChannel = EXTI9_5_IRQn;   //æ‰“å¼€å…¨å±€ä¸­æ–­
+	NVIC_InitStructure.NVIC_IRQChannelPreemptionPriority = 0; //æŠ¢å ä¼˜å…ˆçº§ä¸º0
+	NVIC_InitStructure.NVIC_IRQChannelSubPriority = 1; 	 //å“åº”ä¼˜å…ˆçº§ä¸º1
+	NVIC_InitStructure.NVIC_IRQChannelCmd = ENABLE;   //ä½¿èƒ½
 	NVIC_Init(&NVIC_InitStructure);
 
 }
 
 /*******************************************************************************
-* º¯ Êý Ãû         : IRremote_Counttime
-* º¯Êý¹¦ÄÜ		     : ¸ßµçÆ½³ÖÐøÊ±¼ä£¬½«¼ÇÂ¼µÄÊ±¼ä±£´æÔÚtÖÐ·µ»Ø£¬ÆäÖÐÒ»´Î´óÔ¼20us 
-* Êä    Èë         : ÎÞ
-* Êä    ³ö         : t
+* å‡½ æ•° å         : IRremote_Counttime
+* å‡½æ•°åŠŸèƒ½		     : é«˜ç”µå¹³æŒç»­æ—¶é—´ï¼Œå°†è®°å½•çš„æ—¶é—´ä¿å­˜åœ¨tä¸­è¿”å›žï¼Œå…¶ä¸­ä¸€æ¬¡å¤§çº¦20us 
+* è¾“    å…¥         : æ— 
+* è¾“    å‡º         : t
 *******************************************************************************/
 uint8_t IRremote_Counttime()
 {
 	u8 t=0;
-	while(GPIO_ReadInputDataBit(IRED_PORT,IRED_PIN)==1)//¸ßµçÆ½
+	while(GPIO_ReadInputDataBit(IRED_PORT,IRED_PIN)==1)//é«˜ç”µå¹³
 	{
 		t++;
 		Delay_us(20);
-		if(t>=250) return t;//³¬Ê±Òç³ö
+		if(t>=250) return t;//è¶…æ—¶æº¢å‡º
 	}
 	return t;
 }
 
-void EXTI9_5_IRQHandler(void)	  //ºìÍâÒ£¿ØÍâ²¿ÖÐ¶Ï
+void EXTI9_5_IRQHandler(void)	  //çº¢å¤–é¥æŽ§å¤–éƒ¨ä¸­æ–­
 {
 //	uint8_t Tim=0,Ok=0,Data,Num=0;
 
@@ -73,21 +73,21 @@ void EXTI9_5_IRQHandler(void)	  //ºìÍâÒ£¿ØÍâ²¿ÖÐ¶Ï
 //	{
 //	  if(GPIO_ReadInputDataBit(IRED_PORT,IRED_PIN)==1)
 //		{
-//			 Tim=IRremote_Counttime();//»ñµÃ´Ë´Î¸ßµçÆ½Ê±¼ä
+//			 Tim=IRremote_Counttime();//èŽ·å¾—æ­¤æ¬¡é«˜ç”µå¹³æ—¶é—´
 
-//			 if(Tim>=250) break;//²»ÊÇÓÐÓÃµÄÐÅºÅ
+//			 if(Tim>=250) break;//ä¸æ˜¯æœ‰ç”¨çš„ä¿¡å·
 
 //			 if(Tim>=200 && Tim<250)
 //			 {
-//			 	Ok=1;//ÊÕµ½ÆðÊ¼ÐÅºÅ
+//			 	Ok=1;//æ”¶åˆ°èµ·å§‹ä¿¡å·
 //			 }
 //			 else if(Tim>=60 && Tim<90)
 //			 {
-//			 	Data=1;//ÊÕµ½Êý¾Ý 1
+//			 	Data=1;//æ”¶åˆ°æ•°æ® 1
 //			 }
 //			 else if(Tim>=10 && Tim<50)
 //			 {
-//			 	Data=0;//ÊÕµ½Êý¾Ý 0
+//			 	Data=0;//æ”¶åˆ°æ•°æ® 0
 //			 }
 
 //			 if(Ok==1)

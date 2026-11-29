@@ -6,73 +6,73 @@ void PWM_Init(void)
       TIM_TimeBaseInitTypeDef TIM_TimeBaseStructure;
       TIM_OCInitTypeDef TIM_OCInitStructure;
 
-      //Ê¹ÄÜ¶¨Ê±Æ÷TIM4Ê±ÖÓ£¬×¢ÒâTIM4Ê±ÖÓÎªAPB1
+      //ä½¿èƒ½å®šæ—¶å™¨TIM4æ—¶é’Ÿï¼Œæ³¨æ„TIM4æ—¶é’Ÿä¸ºAPB1
       RCC_APB1PeriphClockCmd(RCC_APB1Periph_TIM4, ENABLE);
-      //Ê¹ÄÜPWMÊä³öGPIOÊ±ÖÓ
+      //ä½¿èƒ½PWMè¾“å‡ºGPIOæ—¶é’Ÿ
       RCC_APB2PeriphClockCmd(RCC_APB2Periph_GPIOB , ENABLE); 
                                                                           
-      GPIO_InitStructure.GPIO_Pin = GPIO_Pin_6;//¶¨Ê±Æ÷TIM4µÄPWMÊä³öÍ¨µÀ1,TIM4_CH1
-      GPIO_InitStructure.GPIO_Mode = GPIO_Mode_AF_PP;//¸´ÓÃÍÆÍìÊä³ö
+      GPIO_InitStructure.GPIO_Pin = GPIO_Pin_6;//å®šæ—¶å™¨TIM4çš„PWMè¾“å‡ºé€šé“1,TIM4_CH1
+      GPIO_InitStructure.GPIO_Mode = GPIO_Mode_AF_PP;//å¤ç”¨æ¨æŒ½è¾“å‡º
       GPIO_InitStructure.GPIO_Speed = GPIO_Speed_50MHz;
-      GPIO_Init(GPIOB, &GPIO_InitStructure);//³õÊ¼»¯GPIO
+      GPIO_Init(GPIOB, &GPIO_InitStructure);//åˆå§‹åŒ–GPIO
 
-      GPIO_InitStructure.GPIO_Pin = GPIO_Pin_7;//¶¨Ê±Æ÷TIM4µÄPWMÊä³öÍ¨µÀ2,TIM4_CH2
-      GPIO_InitStructure.GPIO_Mode = GPIO_Mode_AF_PP;//¸´ÓÃÍÆÍìÊä³ö
+      GPIO_InitStructure.GPIO_Pin = GPIO_Pin_7;//å®šæ—¶å™¨TIM4çš„PWMè¾“å‡ºé€šé“2,TIM4_CH2
+      GPIO_InitStructure.GPIO_Mode = GPIO_Mode_AF_PP;//å¤ç”¨æ¨æŒ½è¾“å‡º
       GPIO_InitStructure.GPIO_Speed = GPIO_Speed_50MHz;
-      GPIO_Init(GPIOB, &GPIO_InitStructure);//³õÊ¼»¯GPIO
+      GPIO_Init(GPIOB, &GPIO_InitStructure);//åˆå§‹åŒ–GPIO
 
-      GPIO_InitStructure.GPIO_Pin = GPIO_Pin_8;//¶¨Ê±Æ÷TIM4µÄPWMÊä³öÍ¨µÀ3,TIM4_CH3
-      GPIO_InitStructure.GPIO_Mode = GPIO_Mode_AF_PP;//¸´ÓÃÍÆÍìÊä³ö
+      GPIO_InitStructure.GPIO_Pin = GPIO_Pin_8;//å®šæ—¶å™¨TIM4çš„PWMè¾“å‡ºé€šé“3,TIM4_CH3
+      GPIO_InitStructure.GPIO_Mode = GPIO_Mode_AF_PP;//å¤ç”¨æ¨æŒ½è¾“å‡º
       GPIO_InitStructure.GPIO_Speed = GPIO_Speed_50MHz;
-      GPIO_Init(GPIOB, &GPIO_InitStructure);//³õÊ¼»¯GPIO
+      GPIO_Init(GPIOB, &GPIO_InitStructure);//åˆå§‹åŒ–GPIO
 
-      GPIO_InitStructure.GPIO_Pin = GPIO_Pin_9;//¶¨Ê±Æ÷TIM4µÄPWMÊä³öÍ¨µÀ4,TIM4_CH4
-      GPIO_InitStructure.GPIO_Mode = GPIO_Mode_AF_PP;//¸´ÓÃÍÆÍìÊä³ö
+      GPIO_InitStructure.GPIO_Pin = GPIO_Pin_9;//å®šæ—¶å™¨TIM4çš„PWMè¾“å‡ºé€šé“4,TIM4_CH4
+      GPIO_InitStructure.GPIO_Mode = GPIO_Mode_AF_PP;//å¤ç”¨æ¨æŒ½è¾“å‡º
       GPIO_InitStructure.GPIO_Speed = GPIO_Speed_50MHz;
-      GPIO_Init(GPIOB, &GPIO_InitStructure);//³õÊ¼»¯GPIO
+      GPIO_Init(GPIOB, &GPIO_InitStructure);//åˆå§‹åŒ–GPIO
 
-      TIM_TimeBaseStructure.TIM_Period = 100 - 1;//arr;//×Ô¶¯ÖØ×°Öµ
-      TIM_TimeBaseStructure.TIM_Prescaler =36 - 1;//psc; //Ê±ÖÓÔ¤·ÖÆµÊı
+      TIM_TimeBaseStructure.TIM_Period = 100 - 1;//arr;//è‡ªåŠ¨é‡è£…å€¼
+      TIM_TimeBaseStructure.TIM_Prescaler =36 - 1;//psc; //æ—¶é’Ÿé¢„åˆ†é¢‘æ•°
       TIM_TimeBaseStructure.TIM_ClockDivision = 0;
-      TIM_TimeBaseStructure.TIM_CounterMode = TIM_CounterMode_Up;//TIMÏòÉÏ¼ÆÊıÄ£Ê½
-      TIM_TimeBaseInit(TIM4, &TIM_TimeBaseStructure); //³õÊ¼»¯TIM4
+      TIM_TimeBaseStructure.TIM_CounterMode = TIM_CounterMode_Up;//TIMå‘ä¸Šè®¡æ•°æ¨¡å¼
+      TIM_TimeBaseInit(TIM4, &TIM_TimeBaseStructure); //åˆå§‹åŒ–TIM4
      
-      //³õÊ¼»¯TIM4_CH1µÄPWMÄ£Ê½
+      //åˆå§‹åŒ–TIM4_CH1çš„PWMæ¨¡å¼
       TIM_OCInitStructure.TIM_OCMode = TIM_OCMode_PWM1;//??PWM??1
       TIM_OCInitStructure.TIM_OutputState = TIM_OutputState_Enable;//??????
       TIM_OCInitStructure.TIM_Pulse = 0; //
       TIM_OCInitStructure.TIM_OCPolarity = TIM_OCPolarity_High;//??????
       TIM_OC1Init(TIM4, &TIM_OCInitStructure);//???TIM4_CH1
 
-      //³õÊ¼»¯TIM4_CH2µÄPWMÄ£Ê½
+      //åˆå§‹åŒ–TIM4_CH2çš„PWMæ¨¡å¼
       TIM_OCInitStructure.TIM_OCMode = TIM_OCMode_PWM1;
       TIM_OCInitStructure.TIM_OutputState = TIM_OutputState_Enable;
       TIM_OCInitStructure.TIM_Pulse = 0;
       TIM_OCInitStructure.TIM_OCPolarity = TIM_OCPolarity_High;
-       //TIM4_CH2³õÊ¼»¯,OC2
+       //TIM4_CH2åˆå§‹åŒ–,OC2
       TIM_OC2Init(TIM4, &TIM_OCInitStructure);
 
-       //³õÊ¼»¯TIM4_CH3µÄPWMÄ£Ê½
+       //åˆå§‹åŒ–TIM4_CH3çš„PWMæ¨¡å¼
       TIM_OCInitStructure.TIM_OCMode = TIM_OCMode_PWM1;
       TIM_OCInitStructure.TIM_OutputState = TIM_OutputState_Enable;
       TIM_OCInitStructure.TIM_Pulse = 0;
       TIM_OCInitStructure.TIM_OCPolarity = TIM_OCPolarity_High;
       TIM_OC3Init(TIM4, &TIM_OCInitStructure);
 
-      //³õÊ¼»¯TIM4_CH4µÄPWMÄ£Ê½
+      //åˆå§‹åŒ–TIM4_CH4çš„PWMæ¨¡å¼
       TIM_OCInitStructure.TIM_OCMode = TIM_OCMode_PWM1;
       TIM_OCInitStructure.TIM_OutputState = TIM_OutputState_Enable;
       TIM_OCInitStructure.TIM_Pulse = 0;
       TIM_OCInitStructure.TIM_OCPolarity = TIM_OCPolarity_High;
       TIM_OC4Init(TIM4, &TIM_OCInitStructure);
 
-      //Ê¹ÄÜ4¸öÍ¨µÀµÄÔ¤×°ÔØ¼Ä´æÆ÷
+      //ä½¿èƒ½4ä¸ªé€šé“çš„é¢„è£…è½½å¯„å­˜å™¨
       TIM_OC1PreloadConfig(TIM4, TIM_OCPreload_Enable);//OC1
       TIM_OC2PreloadConfig(TIM4, TIM_OCPreload_Enable);//OC2
       TIM_OC3PreloadConfig(TIM4, TIM_OCPreload_Enable);//OC3
       TIM_OC4PreloadConfig(TIM4, TIM_OCPreload_Enable);//OC4
-      TIM_ARRPreloadConfig(TIM4, ENABLE); //Ê¹ÄÜÖØ×°¼Ä´æÆ÷
+      TIM_ARRPreloadConfig(TIM4, ENABLE); //ä½¿èƒ½é‡è£…å¯„å­˜å™¨
 
-      TIM_Cmd(TIM4, ENABLE);//Ê¹ÄÜ¶¨Ê±Æ÷TIM4,×¼±¸¹¤×÷ 
+      TIM_Cmd(TIM4, ENABLE);//ä½¿èƒ½å®šæ—¶å™¨TIM4,å‡†å¤‡å·¥ä½œ 
 }
 

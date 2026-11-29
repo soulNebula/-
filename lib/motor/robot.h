@@ -4,19 +4,19 @@
 void robot_Init(void);
 void robot_speed(uint8_t left1_speed,uint8_t left2_speed,uint8_t right1_speed,uint8_t right2_speed);
 
-/* ×óÓÒµç»ú¾ø¶Ô×ªËÙĞ£×¼ÏµÊı£¨0.0~1.0£¬²»¿É´óÓÚ 1£©¡£
- * µç»ú×Ü×ªËÙ = ¾ø¶Ô×ªËÙ ¡Á g_speed_scale£¨±ÜÕÏÔËĞĞÊ±ÔÙ³Ë AVOID_SPEED£©¡£
- * ×óÂÖ 1.0£¨Æ«Âı£¬¸øÂú£©¡¢ÓÒÂÖ 0.6£¨Æ«¿ì£¬½µËÙ£©£¬Ê¹Á½ÂÖÊµ¼Ê×ªËÙÒ»ÖÂ¡¢Ğ¡³µÖ±ĞĞ¡£ */
+/* å·¦å³ç”µæœºç»å¯¹è½¬é€Ÿæ ¡å‡†ç³»æ•°ï¼ˆ0.0~1.0ï¼Œä¸å¯å¤§äº 1ï¼‰ã€‚
+ * ç”µæœºæ€»è½¬é€Ÿ = ç»å¯¹è½¬é€Ÿ Ã— g_speed_scaleï¼ˆé¿éšœè¿è¡Œæ—¶å†ä¹˜ AVOID_SPEEDï¼‰ã€‚
+ * å·¦è½® 1.0ï¼ˆåæ…¢ï¼Œç»™æ»¡ï¼‰ã€å³è½® 0.6ï¼ˆåå¿«ï¼Œé™é€Ÿï¼‰ï¼Œä½¿ä¸¤è½®å®é™…è½¬é€Ÿä¸€è‡´ã€å°è½¦ç›´è¡Œã€‚ */
 extern float g_abs_speed_left;
 extern float g_abs_speed_right;
-void Robot_SetAbsSpeed(float left, float right);   // ÉèÖÃĞ£×¼ÏµÊı£¨ÄÚ²¿Ç¯ÖÆµ½ 0~1£©
-// »ù±¾ÔË¶¯
-void makerobo_run(uint8_t speed,uint16_t time); // »úÆ÷ÈËÇ°½ø
-void makerobo_brake(uint16_t time);             // »úÆ÷ÈËÍ£Ö¹
-void makerobo_Left(int8_t speed,uint16_t time); // ×ó×ªº¯Êı
-void makerobo_Spin_Left(int8_t speed,uint16_t time);  // ×óĞı×ªº¯Êı
-void makerobo_Right(int8_t speed,uint16_t time);      //ÓÒ×ªº¯Êı
-void makerobo_Spin_Right(int8_t speed,uint16_t time); //ÓÒĞı×ªº¯Êı
-void makerobo_back(int8_t speed,uint16_t time);      //ºóÍËº¯Êı
+void Robot_SetAbsSpeed(float left, float right);   // è®¾ç½®æ ¡å‡†ç³»æ•°ï¼ˆå†…éƒ¨é’³åˆ¶åˆ° 0~1ï¼‰
+// åŸºæœ¬è¿åŠ¨
+void makerobo_run(uint8_t speed,uint16_t time); // æœºå™¨äººå‰è¿›
+void makerobo_brake(uint16_t time);             // æœºå™¨äººåœæ­¢
+void makerobo_Left(int8_t speed,uint16_t time); // å·¦è½¬å‡½æ•°
+void makerobo_Spin_Left(int8_t speed,uint16_t time);  // å·¦æ—‹è½¬å‡½æ•°
+void makerobo_Right(int8_t speed,uint16_t time);      //å³è½¬å‡½æ•°
+void makerobo_Spin_Right(int8_t speed,uint16_t time); //å³æ—‹è½¬å‡½æ•°
+void makerobo_back(int8_t speed,uint16_t time);      //åé€€å‡½æ•°
 #endif
 

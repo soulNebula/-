@@ -1,6 +1,6 @@
 #include "stm32f10x.h"                  // Device header
 
-uint8_t LedShowData[]={0xC0,0xF9,0xA4,0xB0,0x99,0x92,0x82,0xF8,0x80,0x90};//0,1,2,3,4,5,6,7,8,9 //¶¨ÒåÊıÂë¹ÜÏÔÊ¾Êı¾İ
+uint8_t LedShowData[]={0xC0,0xF9,0xA4,0xB0,0x99,0x92,0x82,0xF8,0x80,0x90};//0,1,2,3,4,5,6,7,8,9 //å®šä¹‰æ•°ç ç®¡æ˜¾ç¤ºæ•°æ®
 uint16_t GPIO_PIN_x[] = {GPIO_Pin_0,GPIO_Pin_1,GPIO_Pin_2,GPIO_Pin_3,GPIO_Pin_4,GPIO_Pin_5,GPIO_Pin_6,GPIO_Pin_7};
 void LEDSEG_Init(void)
 {
