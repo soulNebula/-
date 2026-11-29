@@ -3,7 +3,7 @@
 """蓝牙遥测解析：读 STM32 从 HC-05 / JDY-31 发出来的数据并翻译成人话。
 
 用法：
-    python tools/bt_monitor.py -p COM6              # 默认 115200 8N1
+    python tools/bt_monitor.py -p COM6              # 默认 9600 8N1
     python tools/bt_monitor.py -p COM6 -b 9600
     python tools/bt_monitor.py -p COM6 --raw        # 只打印原始行
 
@@ -59,7 +59,7 @@ def fmt_event(parts: list[str]) -> str:
 def main() -> int:
     ap = argparse.ArgumentParser(description="蓝牙遥测解析")
     ap.add_argument("-p", "--port", default="COM6", help="串口（蓝牙配对后 Windows 多出来的那个 COM 口）")
-    ap.add_argument("-b", "--baud", type=int, default=115200, help="波特率，默认 115200")
+    ap.add_argument("-b", "--baud", type=int, default=9600, help="波特率，默认 9600")
     ap.add_argument("--raw", action="store_true", help="只打印原始行")
     args = ap.parse_args()
 

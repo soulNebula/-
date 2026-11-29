@@ -7,8 +7,8 @@
  * USART3 公共串口层（PB10 = TX，PB11 = RX）
  *
  * 注意：PB10/PB11 是同一组引脚，同一时刻只能接一个模块：
- *   - 蓝牙 HC-05 / JDY-31（4 针）：115200 8N1 → USART3_BAUD = 115200（本工程默认）
- *     （模块必须用 AT 命令设成 115200，出厂默认是 9600）
+ *   - 蓝牙 HC-05 / JDY-31（4 针）：当前 9600 8N1 → USART3_BAUD = 9600（本工程默认）
+ *     （JDY-31 出厂即 9600，直接接即可；若模块被 AT 改成过 115200，需改回 9600 或同步改此宏）
  *   - ESP8266（软串口 D5/D6）    ：57600 8N1  → 改回 57600
  * 详见 docs/蓝牙数据协议.md
  *
@@ -16,7 +16,7 @@
  * 接收：中断收整行，Usart3_ReadLine() 非阻塞取一行。
  * 时基：TIM2 1 ms 计数（Usart3_Millis）。
  */
-#define USART3_BAUD     115200U
+#define USART3_BAUD     9600U
 
 void     Usart3_Init(uint32_t baud);          /* 重复调用安全（只初始化一次） */
 void     Usart3_Write(const char *text);      /* 发送字符串（不阻塞） */

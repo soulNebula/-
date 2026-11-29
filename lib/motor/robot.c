@@ -16,6 +16,10 @@ void robot_Init(void)
 float g_abs_speed_left  = 1.0f;
 float g_abs_speed_right = 1.0f;
 
+/* 最低占空比保护：系数缩放后，只要该通道需输出(非 0)就不低于此值，
+ * 避免低电压下右轮(系数 0.6)带不动电机。值 0 保持停转不影响。 */
+#define MOTOR_MIN_DUTY  40
+
 /* 设置校准系数，并钳制到 0~1（绝对转速不得大于 1） */
 void Robot_SetAbsSpeed(float left, float right)
 {
@@ -48,6 +52,12 @@ void robot_speed(uint8_t left1_speed,uint8_t left2_speed,uint8_t right1_speed,ui
       left2_speed  = (uint8_t)(left2_speed  * g_abs_speed_left);
       right1_speed = (uint8_t)(right1_speed * g_abs_speed_right);
       right2_speed = (uint8_t)(right2_speed * g_abs_speed_right);
+
+      /* 最低占空比保护：有输出的通道缩放后也保证可启动的占空比 */
+      if (left1_speed  && left1_speed  < MOTOR_MIN_DUTY) left1_speed  = MOTOR_MIN_DUTY;
+      if (left2_speed  && left2_speed  < MOTOR_MIN_DUTY) left2_speed  = MOTOR_MIN_DUTY;
+      if (right1_speed && right1_speed < MOTOR_MIN_DUTY) right1_speed = MOTOR_MIN_DUTY;
+      if (right2_speed && right2_speed < MOTOR_MIN_DUTY) right2_speed = MOTOR_MIN_DUTY;
 
       tgt_max = left1_speed;
       any = (uint8_t)(left1_speed | left2_speed | right1_speed | right2_speed);

@@ -43,7 +43,7 @@ CarState_t Car_GetState(void)
 
 
 // 参数
-#define AVOID_SPEED      50           	// 避障运行时电机速度
+#define AVOID_SPEED      100           	// 避障运行时电机速度
 #define BACK_TIME        1000           // 检测到障碍物后的后退时间
 #define SPIN_STEP_TIME   30             // 原地旋转时每一小步的持续时间
 #define SPIN_MAX_STEPS   240            // 原地旋转的最大步数，防止一直打转（约 30ms×240=7.2s）
@@ -223,7 +223,7 @@ int main(void)
 	Irobstacle_Init();                   // 初始化左右红外避障传感器
 	// LEDSEG_Init();                    // 数码管用 PA0~PA7，和超声波 PA0/PA1 冲突，故不再初始化
 	robot_Init();                        // 初始化机器人运动控制（PWM 输出等）
-	Robot_SetAbsSpeed(1.0f, 0.6f);            // 左右轮绝对转速：左1.0（补满）、右0.6（降速），补偿左慢右快使小车直行
+	Robot_SetAbsSpeed(1.0f, 0.93f);   // 左右轮绝对转速标定：左1.0、右0.93（实测走直线），补偿两轮机械差速
 	Usart3_Init(USART3_BAUD);            // USART3：蓝牙 HC-05/JDY-31（PB10/PB11），9600 8N1
 	BT_Init();                           // 蓝牙命令解析（手机发 F/B/L/R/X/Y/S/Vnn 遥控）
 	Voice_Init();                        // 语音模块（USART2，9600）：识别命令 + 播报
