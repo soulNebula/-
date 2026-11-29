@@ -1,0 +1,94 @@
+package com.zy10a.carremote;
+
+import org.json.JSONException;
+import org.json.JSONObject;
+
+/** 解析 docs/蓝牙数据协议.md 定义的 JSON 遥测帧。 */
+public class Telemetry {
+
+    public String raw;
+    public String time = "--:--:--.---";
+    public String mode = "-";
+    public String cmd = "-";
+    public int speed;
+    public float distance = -1f;
+    public boolean obstacleLeft;
+    public boolean obstacleRight;
+    public int angle;
+    public String dir = "-";
+    public boolean light;
+    public int adc;
+    public boolean isPeriod;
+    public boolean isEvent;
+    public String event = "";
+    public String side = "";
+    public int deg;
+
+    public static Telemetry parse(String line) {
+        try {
+            JSONObject j = new JSONObject(line);
+            Telemetry t = new Telemetry();
+            t.raw = line;
+            if (j.has("t")) t.time = j.getString("t");
+            if (j.has("mode")) t.mode = j.getString("mode");
+            if (j.has("cmd")) t.cmd = j.getString("cmd");
+            if (j.has("spd")) { t.speed = j.getInt("spd"); t.isPeriod = true; }
+            if (j.has("dist")) t.distance = (float) j.getDouble("dist");
+            if (j.has("oL")) t.obstacleLeft = j.getInt("oL") == 1;
+            if (j.has("oR")) t.obstacleRight = j.getInt("oR") == 1;
+            if (j.has("ang")) t.angle = j.getInt("ang");
+            if (j.has("dir")) t.dir = j.getString("dir");
+            if (j.has("light")) t.light = j.getInt("light") == 1;
+            if (j.has("adc")) t.adc = j.getInt("adc");
+            if (j.has("e")) {
+                t.isEvent = true;
+                t.event = j.getString("e");
+                if (j.has("side")) t.side = j.getString("side");
+                if (j.has("dir")) t.dir = j.getString("dir");
+                if (j.has("deg")) t.deg = j.getInt("deg");
+            }
+            return t;
+        } catch (JSONException e) {
+            return null;
+        }
+    }
+
+    public static String modeText(String mode) {
+        if (mode == null || mode.isEmpty()) return "未知";
+        switch (mode) {
+            case "I": return "待机";
+            case "A": return "自动避障";
+            case "M": return "蓝牙手动";
+            case "S": return "已停车";
+            default: return mode;
+        }
+    }
+
+    public static String cmdText(String cmd) {
+        if (cmd == null || cmd.isEmpty()) return "无";
+        switch (cmd) {
+            case "F": return "前进";
+            case "B": return "后退";
+            case "L": return "左转";
+            case "R": return "右转";
+            case "X": return "原地左旋";
+            case "Y": return "原地右旋";
+            case "S": return "刹车";
+            default: return "无";
+        }
+    }
+
+    public static String eventText(String event) {
+        if (event == null) return "";
+        switch (event) {
+            case "HELLO": return "链路握手";
+            case "OBST": return "发现障碍";
+            case "CLEAR": return "障碍解除";
+            case "TURN": return "转弯结束";
+            case "BATT": return "电量应答";
+            case "DIST": return "距离应答";
+            case "LINK": return "链路就绪";
+            default: return event;
+        }
+    }
+}

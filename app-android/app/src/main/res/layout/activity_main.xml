@@ -1,0 +1,386 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/scroll"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/bg"
+    android:fillViewport="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="12dp">
+
+        <!-- 标题 / 连接 -->
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="智能小车 · 蓝牙遥控终端"
+            android:textColor="@color/text"
+            android:textSize="20sp"
+            android:textStyle="bold" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/tvStatus"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:background="@drawable/bg_pill_off"
+                android:text="未连接"
+                android:textColor="@color/muted"
+                android:textSize="12sp" />
+
+            <View
+                android:layout_width="0dp"
+                android:layout_height="1dp"
+                android:layout_weight="1" />
+
+            <Spinner
+                android:id="@+id/spinnerBaud"
+                android:layout_width="100dp"
+                android:layout_height="40dp"
+                android:entries="@array/baud_rates"
+                android:spinnerMode="dropdown" />
+
+            <Button
+                android:id="@+id/btnConnect"
+                android:layout_width="wrap_content"
+                android:layout_height="40dp"
+                android:layout_marginStart="6dp"
+                android:background="@drawable/bg_button_accent"
+                android:minWidth="74dp"
+                android:text="连接"
+                android:textColor="@color/accent"
+                android:textSize="13sp" />
+
+            <Button
+                android:id="@+id/btnDevices"
+                android:layout_width="wrap_content"
+                android:layout_height="40dp"
+                android:layout_marginStart="6dp"
+                android:background="@drawable/bg_button"
+                android:minWidth="60dp"
+                android:text="设备"
+                android:textColor="@color/text"
+                android:textSize="13sp" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/tvConnHint"
+            style="@style/Hint"
+            android:layout_marginTop="6dp"
+            android:text="先在手机系统蓝牙里配对 JDY-31 / HC-05，再点「设备」选择。固件默认 9600 8N1。" />
+
+        <!-- 遥测面板 -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/bg_panel"
+            android:orientation="vertical">
+
+            <TextView style="@style/SectionTitle" android:text="遥测状态" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:orientation="horizontal">
+
+                <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:background="@drawable/bg_stat" android:orientation="vertical">
+                    <TextView style="@style/StatLabel" android:text="模式" />
+                    <TextView android:id="@+id/tvMode" style="@style/StatValue" android:text="--" />
+                </LinearLayout>
+
+                <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:layout_marginStart="6dp" android:background="@drawable/bg_stat" android:orientation="vertical">
+                    <TextView style="@style/StatLabel" android:text="动作" />
+                    <TextView android:id="@+id/tvCmd" style="@style/StatValue" android:text="--" />
+                </LinearLayout>
+
+                <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:layout_marginStart="6dp" android:background="@drawable/bg_stat" android:orientation="vertical">
+                    <TextView style="@style/StatLabel" android:text="速度 %" />
+                    <TextView android:id="@+id/tvSpeedVal" style="@style/StatValue" android:text="--" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:orientation="horizontal">
+
+                <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:background="@drawable/bg_stat" android:orientation="vertical">
+                    <TextView style="@style/StatLabel" android:text="超声波距离 cm" />
+                    <TextView android:id="@+id/tvDist" style="@style/StatValue" android:text="--" />
+                </LinearLayout>
+
+                <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:layout_marginStart="6dp" android:background="@drawable/bg_stat" android:orientation="vertical">
+                    <TextView style="@style/StatLabel" android:text="左右避障" />
+                    <TextView android:id="@+id/tvObs" style="@style/StatValue" android:text="--" />
+                </LinearLayout>
+
+                <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:layout_marginStart="6dp" android:background="@drawable/bg_stat" android:orientation="vertical">
+                    <TextView style="@style/StatLabel" android:text="车灯" />
+                    <TextView android:id="@+id/tvLight" style="@style/StatValue" android:text="--" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:orientation="horizontal">
+
+                <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:background="@drawable/bg_stat" android:orientation="vertical">
+                    <TextView style="@style/StatLabel" android:text="光敏 ADC" />
+                    <TextView android:id="@+id/tvAdc" style="@style/StatValue" android:text="--" />
+                </LinearLayout>
+
+                <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:layout_marginStart="6dp" android:background="@drawable/bg_stat" android:orientation="vertical">
+                    <TextView style="@style/StatLabel" android:text="转角 °" />
+                    <TextView android:id="@+id/tvAngle" style="@style/StatValue" android:text="--" />
+                </LinearLayout>
+
+                <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:layout_marginStart="6dp" android:background="@drawable/bg_stat" android:orientation="vertical">
+                    <TextView style="@style/StatLabel" android:text="运行时间" />
+                    <TextView android:id="@+id/tvTime" style="@style/StatValue" android:text="--" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/tvDistHint"
+                style="@style/Hint"
+                android:layout_marginTop="8dp"
+                android:text="测距策略：&gt;30cm 前进 · 15~30cm 降速 · &lt;15cm 急停" />
+        </LinearLayout>
+
+        <!-- 手动控制 -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/bg_panel"
+            android:orientation="vertical">
+
+            <TextView style="@style/SectionTitle" android:text="手动控制" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:orientation="horizontal">
+
+                <Button android:id="@+id/btnAuto" style="@style/Btn" android:text="自动 A" />
+                <Button android:id="@+id/btnManual" style="@style/BtnAccent" android:text="手动 M" />
+                <Button android:id="@+id/btnStopAll" style="@style/BtnDanger" android:text="停车 S" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="220dp"
+                android:layout_marginTop="10dp"
+                android:orientation="horizontal">
+
+                <com.zy10a.carremote.JoystickView
+                    android:id="@+id/joystick"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="1" />
+
+                <LinearLayout
+                    android:layout_width="104dp"
+                    android:layout_height="match_parent"
+                    android:layout_marginStart="10dp"
+                    android:orientation="vertical">
+
+                    <Button android:id="@+id/btnF" style="@style/Btn" android:layout_height="0dp" android:text="前进 F" />
+                    <Button android:id="@+id/btnB" style="@style/Btn" android:layout_height="0dp" android:layout_marginTop="4dp" android:text="后退 B" />
+                    <Button android:id="@+id/btnL" style="@style/Btn" android:layout_height="0dp" android:layout_marginTop="4dp" android:text="左转 L" />
+                    <Button android:id="@+id/btnR" style="@style/Btn" android:layout_height="0dp" android:layout_marginTop="4dp" android:text="右转 R" />
+                    <Button android:id="@+id/btnSpinL" style="@style/Btn" android:layout_height="0dp" android:layout_marginTop="4dp" android:text="左旋 X" />
+                    <Button android:id="@+id/btnSpinR" style="@style/Btn" android:layout_height="0dp" android:layout_marginTop="4dp" android:text="右旋 Y" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/tvSpeedLabel"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="速度 70%"
+                    android:textColor="@color/text"
+                    android:textSize="13sp" />
+
+                <SeekBar
+                    android:id="@+id/seekSpeed"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:max="100"
+                    android:progress="70" />
+            </LinearLayout>
+
+            <TextView
+                style="@style/Hint"
+                android:layout_marginTop="4dp"
+                android:text="摇杆按住持续移动、松手停车；手动模式下 App 每 0.8 秒发 P 心跳，固件 2 秒无命令自动回自动避障。" />
+        </LinearLayout>
+
+        <!-- 波特率 / AT -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/bg_panel"
+            android:orientation="vertical">
+
+            <TextView style="@style/SectionTitle" android:text="波特率 / AT 设置" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <Spinner
+                    android:id="@+id/spinnerModule"
+                    android:layout_width="110dp"
+                    android:layout_height="40dp"
+                    android:entries="@array/modules" />
+
+                <Spinner
+                    android:id="@+id/spinnerBaudAt"
+                    android:layout_width="100dp"
+                    android:layout_height="40dp"
+                    android:layout_marginStart="6dp"
+                    android:entries="@array/baud_rates" />
+
+                <Button
+                    android:id="@+id/btnAtSet"
+                    style="@style/Btn"
+                    android:layout_marginStart="6dp"
+                    android:text="设置" />
+
+                <Button
+                    android:id="@+id/btnAtQuery"
+                    style="@style/Btn"
+                    android:layout_marginStart="6dp"
+                    android:text="查询" />
+            </LinearLayout>
+
+            <TextView
+                style="@style/Hint"
+                android:layout_marginTop="6dp"
+                android:text="安卓 SPP 的波特率由蓝牙模块固件决定，App 不能在运行中直接改串口时钟。这里把上方所选波特率转成 AT 命令透传：JDY-31 需断电重启生效，HC-05 需先按住按键进入 AT 模式。返回 OK 或具体数值才算成功。" />
+        </LinearLayout>
+
+        <!-- 串口终端 -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/bg_panel"
+            android:orientation="vertical">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView style="@style/SectionTitle" android:layout_width="0dp" android:layout_weight="1" android:text="串口监视器" />
+
+                <Spinner
+                    android:id="@+id/spinnerFilter"
+                    android:layout_width="100dp"
+                    android:layout_height="36dp"
+                    android:entries="@array/filters" />
+
+                <Button
+                    android:id="@+id/btnClear"
+                    android:layout_width="wrap_content"
+                    android:layout_height="36dp"
+                    android:layout_marginStart="6dp"
+                    android:background="@drawable/bg_button"
+                    android:text="清空"
+                    android:textColor="@color/text"
+                    android:textSize="12sp" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/tvTerminal"
+                android:layout_width="match_parent"
+                android:layout_height="200dp"
+                android:layout_marginTop="8dp"
+                android:background="@drawable/bg_edit"
+                android:fontFamily="monospace"
+                android:gravity="top"
+                android:maxLines="200"
+                android:padding="8dp"
+                android:scrollbars="vertical"
+                android:textColor="#B9C6D4"
+                android:textSize="11sp" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:orientation="horizontal">
+
+                <EditText
+                    android:id="@+id/etSend"
+                    android:layout_width="0dp"
+                    android:layout_height="42dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_edit"
+                    android:hint="输入命令，如 F / V60 / A / P"
+                    android:inputType="text"
+                    android:paddingStart="10dp"
+                    android:textColor="@color/text"
+                    android:textColorHint="@color/muted"
+                    android:textSize="13sp"
+                    android:singleLine="true" />
+
+                <Button
+                    android:id="@+id/btnSend"
+                    style="@style/BtnAccent"
+                    android:layout_width="72dp"
+                    android:layout_weight="0"
+                    android:text="发送" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:orientation="horizontal">
+
+                <Button android:id="@+id/btnQF" style="@style/Btn" android:text="F" />
+                <Button android:id="@+id/btnQB" style="@style/Btn" android:text="B" />
+                <Button android:id="@+id/btnQS" style="@style/Btn" android:text="S" />
+                <Button android:id="@+id/btnQA" style="@style/Btn" android:text="A" />
+                <Button android:id="@+id/btnQP" style="@style/Btn" android:text="P" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <TextView
+            style="@style/Hint"
+            android:layout_marginTop="12dp"
+            android:layout_marginBottom="8dp"
+            android:text="协议：F/B/L/R/X/Y/S 移动 · V0~V100 速度 · A 自动 · P 心跳。小车每 200ms 上报一行 JSON 遥测。" />
+    </LinearLayout>
+</ScrollView>

@@ -1,0 +1,22 @@
+# Gradle
+.gradle/
+build/
+app/build/
+
+# 本机配置（含本机 SDK 路径，不要提交）
+local.properties
+
+# IDE
+.idea/
+*.iml
+.vscode/
+captures/
+
+# NDK
+.externalNativeBuild/
+.cxx/
+
+# 产物
+*.apk
+*.aab
+*.ap_
