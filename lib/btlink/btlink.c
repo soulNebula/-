@@ -3,9 +3,10 @@
 #include "robot.h"
 #include "usart3.h"
 #include "telemetry.h"
+#include "ultrasonic.h"
 
 /* ======================= 可调参数 ======================= */
-#define BT_TIMEOUT_MS     2000   /* 手动模式超时：2 秒没收到命令就回自动避障 */
+#define BT_TIMEOUT_MS     2000   /* 手动模式失联保护：2 秒没收到运动命令就刹停并保持接管 */
 #define BT_LINE_MAX       24     /* 单行命令最大长度 */
 #define BT_SPEED_DEFAULT  70     /* 上电默认速度系数 0~100 */
 #define BT_REMOTE_ENABLE  1      /* 0 = 忽略下行命令（只看数据时更安全） */
@@ -14,9 +15,13 @@
 static volatile uint8_t s_manual;     /* 1 = 手动模式（蓝牙在控制） */
 static uint32_t s_last_cmd_ms;        /* 上一次收到命令的时间 */
 static uint8_t  s_speed = BT_SPEED_DEFAULT;
+static uint8_t  s_auto_scope = 2;     /* 自动范围：0 仅避障 / 1 仅循迹 / 2 循迹+避障 */
+static uint8_t  s_stopped;            /* 1 = 超时已刹停，等待新的运动命令或显式 A */
+static volatile uint8_t s_start_request; /* 待机时收到软件启动请求：0 无 / 1 自动运行 / 2 手动待命 */
+static volatile uint8_t s_start_manual;  /* 软件启动是否以“手动待命（已刹停）”进入运行循环 */
 
-/* 执行一条命令（只在主循环里调用，不在中断里动电机） */
-static void BT_Execute(const char *line)
+/* 执行一条命令（只在主循环里调用，不在中断里动电机）；allow_motion=0 时仅放行非动作命令 */
+static void BT_Execute(const char *line, uint8_t allow_motion)
 {
 #if BT_REMOTE_ENABLE
     char c;
@@ -28,6 +33,15 @@ static void BT_Execute(const char *line)
 
     c = line[0];
     if (c >= 'a' && c <= 'z') c = (char)(c - 'a' + 'A');
+
+    /* 待机时只允许查询/配置类命令；F/B/L/R/X/Y/S 不在待机执行，避免上电误动作。
+     * V 只是速度配置，不再进入手动，也不会单独驱动电机。 */
+    if (!allow_motion && (c == 'F' || c == 'B' || c == 'L' || c == 'R' || c == 'X' ||
+                          c == 'Y' || c == 'S'))
+    {
+        Usart3_WriteLine("ERR");
+        return;
+    }
 
     switch (c)
     {
@@ -45,17 +59,67 @@ static void BT_Execute(const char *line)
         while (line[i] >= '0' && line[i] <= '9') { v = v * 10 + (line[i] - '0'); i++; }
         if (v > 100) v = 100;
         s_speed = (uint8_t)v;
-        break;
+        Usart3_WriteLine("OK");
+        return;                                          /* 仅调速：不进入手动、不续期失联计时 */
     }
 
     case 'A':                                            /* 交回自动模式 */
+        if (line[1] == 'T' || line[1] == 't')           /* AT... 是模块指令，不在透传链路里误当 A */
+        {
+            Usart3_WriteLine("ERR");
+            return;
+        }
         s_manual = 0;
+        s_stopped = 0;
         Usart3_WriteLine("OK");
         return;
 
-    case 'P':                                            /* 心跳：只回复，不启动手动 */
+    case 'P':                                            /* 心跳：只回复，不启动手动，也不续期失联计时 */
         Usart3_WriteLine("PONG");
-        if (s_manual) s_last_cmd_ms = Usart3_Millis();
+        return;
+
+    case 'D':                                            /* 单次测距：立即测一次并回 DIST 事件帧 */
+    {
+        float d = UltrasonicGetLength();
+        Telemetry_SetDistance(d);
+        Telemetry_ReportDistance(d);                     /* {"t":"...","e":"DIST","cm":23.4} */
+        return;                                          /* 不进入手动模式 */
+    }
+
+    case 'T':                                            /* 自动范围 T0 仅避障 / T1 仅循迹 / T2 循迹+避障 */
+        if (line[1] >= '0' && line[1] <= '2')
+        {
+            s_auto_scope = (uint8_t)(line[1] - '0');
+            Telemetry_SetAutoScope(s_auto_scope);
+            Usart3_WriteLine("OK");
+        }
+        else
+        {
+            Usart3_WriteLine("ERR");
+        }
+        return;                                          /* 不进入手动模式 */
+
+    case 'G':                                            /* 软件启动：G/G0=自动运行，等同按 PA15；G1=手动待命 */
+        if (allow_motion)
+        {
+            Usart3_WriteLine("OK");                      /* 已在运行循环：不重置运行状态 */
+            return;
+        }
+        if (line[1] == '\0' || line[1] == '0' || line[1] == 'A' || line[1] == 'a')
+        {
+            s_start_manual = 0;
+        }
+        else if (line[1] == '1' || line[1] == 'M' || line[1] == 'm')
+        {
+            s_start_manual = 1;
+        }
+        else
+        {
+            Usart3_WriteLine("ERR");
+            return;
+        }
+        s_start_request = 1;                             /* 由主循环退出待机；不在解析函数里直接动电机 */
+        Usart3_WriteLine("OK");
         return;
 
     default:
@@ -69,12 +133,14 @@ static void BT_Execute(const char *line)
         return;
     }
 
-    /* F/B/L/R/X/Y/S/V 都算“有人在操作”，进入并续期手动模式 */
+    /* 只有运动/停车命令才进入并续期手动模式；每次新动作都解除刹停锁存。 */
     s_manual = 1;
+    s_stopped = 0;
     s_last_cmd_ms = Usart3_Millis();
     Usart3_WriteLine("OK");
 #else
     (void)line;   /* 只上报、不接受命令 */
+    (void)allow_motion;
 #endif
 }
 
@@ -84,6 +150,9 @@ static void BT_Execute(const char *line)
 void BT_Init(void)
 {
     s_manual = 0;
+    s_stopped = 0;
+    s_start_request = 0;
+    s_start_manual = 0;
     s_speed = BT_SPEED_DEFAULT;
 
     Usart3_Init(USART3_BAUD);        /* 重复调用安全，真正初始化只做一次 */
@@ -97,17 +166,68 @@ void BT_Poll(void)
     /* 1) 取一行命令（中断里已经收好，这里非阻塞） */
     if (Usart3_ReadLine(line, (uint8_t)sizeof(line)))
     {
-        if (line[0] != '\0') BT_Execute(line);
+        if (line[0] != '\0') BT_Execute(line, 1);
     }
 
-    /* 2) 手动模式超时 -> 交回自动避障 */
-    if (s_manual && (uint32_t)(Usart3_Millis() - s_last_cmd_ms) > BT_TIMEOUT_MS)
+    /* 2) 手动模式失联：刹停并保持接管。
+     * 不自动切回自动避障，避免 APP 断开/进程被杀后小车自行起步；
+     * 只有新的运动命令或显式 A / 下一轮 PA15 启动才解除。 */
+    if (s_manual && !s_stopped &&
+        (uint32_t)(Usart3_Millis() - s_last_cmd_ms) > BT_TIMEOUT_MS)
     {
-        s_manual = 0;
+        robot_speed(0, 0, 0, 0);
+        Telemetry_SetMotion('S', 0);
+        s_stopped = 1;
+    }
+}
+
+/* 待机循环专用：清掉上一轮接管状态，只处理 P / D / T / A 等非动作命令，动作命令回 ERR */
+void BT_PollIdle(void)
+{
+    char line[BT_LINE_MAX];
+
+    s_manual = 0;
+    s_stopped = 0;
+
+    if (Usart3_ReadLine(line, (uint8_t)sizeof(line)))
+    {
+        if (line[0] != '\0') BT_Execute(line, 0);
     }
 }
 
 uint8_t BT_ManualMode(void)
 {
     return s_manual;
+}
+
+/* 语音接管时让出蓝牙手动权，避免蓝牙失联刹停打断正在进行的语音控制。 */
+void BT_ReleaseManual(void)
+{
+    s_manual = 0;
+    s_stopped = 0;
+}
+
+/* 主循环待机条件里轮询：非 0 表示收到 G/G1 启动请求（不在此处清标志，OnRunStart 统一消费） */
+uint8_t BT_TakeStartRequest(void)
+{
+    if (!s_start_request) return 0;
+    return s_start_manual ? 2 : 1;
+}
+
+/* 主循环真正进入运行循环前调用：G1 以“手动接管且已刹停”起步，G 保持默认自动运行。 */
+void BT_OnRunStart(void)
+{
+    if (s_start_request && s_start_manual)
+    {
+        s_manual = 1;
+        s_stopped = 0;
+        s_last_cmd_ms = Usart3_Millis();
+    }
+    s_start_request = 0;
+    s_start_manual = 0;
+}
+
+uint8_t BT_GetAutoScope(void)
+{
+    return s_auto_scope;
 }

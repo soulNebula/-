@@ -10,6 +10,7 @@ static char     s_mode  = 'I';
 static float    s_dist  = -1.0f;
 static char     s_cmd   = '-';
 static uint8_t  s_speed = 0;
+static uint8_t  s_auto_scope = 2;   /* 自动范围：0 仅避障 / 1 仅循迹 / 2 循迹+避障 */
 static uint32_t s_angle_mdeg;      /* 当前转弯已转角度，单位：千分之一度 */
 static uint32_t s_last_tick_ms;
 static uint32_t s_last_tx_ms;
@@ -99,8 +100,8 @@ static uint8_t put_head(char *b, uint8_t n, uint32_t ms)
     return n;
 }
 
-/* 事件帧：{"t":"...","e":"OBST","side":"L"} */
-static void send_event(uint32_t ms, const char *what)
+/* 带方向的事件帧：{"t":"...","e":"OBST","side":"L"}（APP 按 e + side 解析） */
+static void send_event(uint32_t ms, const char *what, char side)
 {
     char b[72];
     uint8_t n = 0;
@@ -108,6 +109,8 @@ static void send_event(uint32_t ms, const char *what)
     n = put_head(b, n, ms);
     n = put_str(b, n, "\"e\":\"");
     n = put_str(b, n, what);
+    n = put_str(b, n, "\",\"side\":\"");
+    b[n++] = side;
     n = put_str(b, n, "\"}");
     b[n++] = '\n';
     b[n] = '\0';
@@ -158,6 +161,8 @@ static void send_frame(uint32_t ms)
     b[n++] = (char)('0' + Light_IsOn());
     n = put_str(b, n, ",\"adc\":");
     n = put_u32(b, n, (uint32_t)LightSensor_Raw());
+    n = put_str(b, n, ",\"auto\":");
+    b[n++] = (char)('0' + s_auto_scope);
     n = put_str(b, n, "}");
     b[n++] = '\n';
     b[n] = '\0';
@@ -189,6 +194,11 @@ void Telemetry_SetMode(char mode)
 void Telemetry_SetDistance(float cm)
 {
     s_dist = cm;
+}
+
+void Telemetry_SetAutoScope(uint8_t scope)
+{
+    s_auto_scope = (scope > 2) ? 2 : scope;
 }
 
 void Telemetry_SetMotion(char cmd, uint8_t speed)
@@ -243,10 +253,10 @@ void Telemetry_Tick(void)
         uint8_t l = (Left_Irobstacle_Get() == 0) ? 1 : 0;
         uint8_t r = (Right_Irobstacle_Get() == 0) ? 1 : 0;
 
-        if (l && !s_prev_l) send_event(now, "OBST,L");
-        if (r && !s_prev_r) send_event(now, "OBST,R");
-        if (!l && s_prev_l) send_event(now, "CLEAR,L");
-        if (!r && s_prev_r) send_event(now, "CLEAR,R");
+        if (l && !s_prev_l) send_event(now, "OBST", 'L');
+        if (r && !s_prev_r) send_event(now, "OBST", 'R');
+        if (!l && s_prev_l) send_event(now, "CLEAR", 'L');
+        if (!r && s_prev_r) send_event(now, "CLEAR", 'R');
 
         s_prev_l = l;
         s_prev_r = r;

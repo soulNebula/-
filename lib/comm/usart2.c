@@ -15,12 +15,17 @@ static volatile uint8_t s_line_ready;
 
 static uint8_t s_inited;
 
+volatile uint32_t g_usart2_rx_bytes = 0;
+volatile uint32_t g_usart2_rx_lines = 0;
+
 void USART2_IRQHandler(void)
 {
     /* 接收 */
     if (USART_GetITStatus(USART2, USART_IT_RXNE) != RESET)
     {
         char c = (char)USART_ReceiveData(USART2);
+
+        g_usart2_rx_bytes++;                 /* 调试：累计字节 */
 
         if (c == '\n' || c == '\r')
         {
@@ -29,6 +34,7 @@ void USART2_IRQHandler(void)
                 s_rx_line[s_rx_len] = '\0';
                 memcpy((void *)s_line, (const void *)s_rx_line, s_rx_len + 1);
                 s_line_ready = 1;
+                g_usart2_rx_lines++;         /* 调试：累计完整行 */
             }
             s_rx_len = 0;
         }
@@ -122,6 +128,21 @@ void Usart2_WriteLine(const char *text)
 {
     Usart2_Write(text);
     Usart2_Write("\n");
+}
+
+void Usart2_SendBytes(const uint8_t *data, uint8_t len)
+{
+    uint8_t  i;
+    uint16_t next;
+
+    for (i = 0; i < len; i++)
+    {
+        next = (uint16_t)((s_tx_head + 1) % TXQ_SIZE);
+        if (next == s_tx_tail) break;      /* 队列满：丢弃，不阻塞 */
+        s_txq[s_tx_head] = data[i];
+        s_tx_head = next;
+    }
+    USART_ITConfig(USART2, USART_IT_TXE, ENABLE);
 }
 
 uint8_t Usart2_ReadLine(char *out, uint8_t max_len)

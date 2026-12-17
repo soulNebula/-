@@ -75,7 +75,9 @@ set(DRIVER_SOURCES
   lib/motor/robot.c
   lib/sensor/Irobstacle.c
   lib/sensor/Irtracking.c
+  lib/sensor/linetracker.c
   lib/sensor/ultrasonic.c
+  lib/nav/detour.c
   lib/sensor/lightsensor.c
   lib/input/Key.c
   lib/comm/usart.c
@@ -130,6 +132,7 @@ target_include_directories(${PROJECT_NAME} PRIVATE
   lib/power
   lib/display
   lib/remote
+  lib/nav
 )
 
 target_compile_definitions(${PROJECT_NAME} PRIVATE

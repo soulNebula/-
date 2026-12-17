@@ -1,0 +1,128 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Text">
+        <item name="android:textColor">@color/text</item>
+    </style>
+
+    <style name="Text.Title">
+        <item name="android:textSize">18sp</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:textColor">@color/text</item>
+        <item name="android:includeFontPadding">false</item>
+    </style>
+
+    <style name="Text.PageTitle">
+        <item name="android:textSize">20sp</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:textColor">@color/text</item>
+        <item name="android:includeFontPadding">false</item>
+    </style>
+
+    <style name="Text.Sub">
+        <item name="android:textSize">10sp</item>
+        <item name="android:textColor">@color/sub</item>
+    </style>
+
+    <style name="Text.CardTitle">
+        <item name="android:textSize">12sp</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:textColor">@color/muted</item>
+        <item name="android:letterSpacing">0.04</item>
+    </style>
+
+    <style name="Text.Body">
+        <item name="android:textSize">14sp</item>
+        <item name="android:textColor">@color/text</item>
+    </style>
+
+    <style name="Text.BodyBold">
+        <item name="android:textSize">14sp</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:textColor">@color/text</item>
+    </style>
+
+    <style name="Text.Muted">
+        <item name="android:textSize">12sp</item>
+        <item name="android:textColor">@color/muted</item>
+    </style>
+
+    <style name="Text.Tiny">
+        <item name="android:textSize">9sp</item>
+        <item name="android:textColor">@color/sub</item>
+    </style>
+
+    <style name="Text.Hint">
+        <item name="android:textSize">10sp</item>
+        <item name="android:textColor">@color/sub</item>
+        <item name="android:gravity">center</item>
+    </style>
+
+    <style name="Text.BigNum">
+        <item name="android:textSize">40sp</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:textColor">@color/blue</item>
+        <item name="android:includeFontPadding">false</item>
+        <item name="android:letterSpacing">-0.02</item>
+    </style>
+
+    <style name="Text.Pill">
+        <item name="android:textSize">10sp</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:paddingLeft">9dp</item>
+        <item name="android:paddingRight">9dp</item>
+        <item name="android:paddingTop">3dp</item>
+        <item name="android:paddingBottom">3dp</item>
+        <item name="android:background">@drawable/bg_pill_gray</item>
+        <item name="android:textColor">@color/muted</item>
+    </style>
+
+    <style name="Text.PillGreen" parent="Text.Pill">
+        <item name="android:background">@drawable/bg_pill_green</item>
+        <item name="android:textColor">@color/green_text</item>
+    </style>
+
+    <style name="Text.PillAmber" parent="Text.Pill">
+        <item name="android:background">@drawable/bg_pill_amber</item>
+        <item name="android:textColor">@color/amber_text</item>
+    </style>
+
+    <style name="Text.PillBlue" parent="Text.Pill">
+        <item name="android:background">@drawable/bg_pill_blue</item>
+        <item name="android:textColor">@color/blue</item>
+    </style>
+
+    <style name="Text.Button">
+        <item name="android:textSize">15sp</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:gravity">center</item>
+        <item name="android:textColor">@color/white</item>
+    </style>
+
+    <style name="Text.ButtonSmall">
+        <item name="android:textSize">12sp</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:gravity">center</item>
+    </style>
+
+    <style name="Text.Segment">
+        <item name="android:textSize">13sp</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:gravity">center</item>
+        <item name="android:textColor">@color/muted</item>
+    </style>
+
+    <style name="Text.SegmentOn" parent="Text.Segment">
+        <item name="android:textColor">@color/blue</item>
+        <item name="android:background">@drawable/bg_seg_selected</item>
+    </style>
+
+    <style name="Text.TinyCenter" parent="Text.Tiny">
+        <item name="android:gravity">center</item>
+    </style>
+    <style name="Text.SpeedOpt">
+        <item name="android:textSize">13sp</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:gravity">center</item>
+        <item name="android:textColor">@color/muted</item>
+    </style>
+</resources>

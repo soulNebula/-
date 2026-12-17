@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 页面与卡片 -->
+    <color name="bg">#F5F8FC</color>
+    <color name="card">#FFFFFF</color>
+    <color name="line">#E4EBF4</color>
+    <color name="line_soft">#EEF3FA</color>
+    <color name="chart_soft">#F8FAFE</color>
+
+    <!-- 文字 -->
+    <color name="text">#0F1E33</color>
+    <color name="muted">#6B7C93</color>
+    <color name="sub">#93A3B8</color>
+
+    <!-- 主色 -->
+    <color name="blue">#2563EB</color>
+    <color name="blue_dark">#1D4ED8</color>
+    <color name="blue_soft">#EBF2FF</color>
+    <color name="blue_border">#C7DBFF</color>
+    <color name="blue_voice">#DEEBFF</color>
+    <color name="blue_voice_border">#B9D3FF</color>
+
+    <!-- 状态色 -->
+    <color name="green">#10B981</color>
+    <color name="green_text">#0E9F6E</color>
+    <color name="green_soft">#E7F8F2</color>
+    <color name="amber">#F59E0B</color>
+    <color name="amber_text">#B45309</color>
+    <color name="amber_soft">#FDF0D8</color>
+    <color name="red">#EF4444</color>
+    <color name="red_soft">#FAD9D6</color>
+
+    <color name="white">#FFFFFF</color>
+</resources>

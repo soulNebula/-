@@ -75,7 +75,10 @@ def main() -> int:
     ascii_dir = Path(r"C:\Users\Administrator\zy10a_build")
     ascii_dir.mkdir(parents=True, exist_ok=True)
     shutil.copy2(build_dir / "Project.elf", ascii_dir / "Project.elf")
+    # STM32CubeProgrammer CLI 不接受中文路径，烧录用 hex 也拷一份到英文路径
+    shutil.copy2(build_dir / "Project.hex", ascii_dir / "Project.hex")
     print(f"     {ascii_dir / 'Project.elf'}  （调试用副本，英文路径）")
+    print(f"     {ascii_dir / 'Project.hex'}  （ST-Link 烧录用，英文路径）")
 
     print("\n下一步：Ctrl+Shift+B 就是编译并烧录；调试按 F5。")
     return 0

@@ -4,6 +4,7 @@
 /* ======================= 内部参数 ======================= */
 #define TXQ_SIZE      256      /* 发送环形缓冲 */
 #define RX_LINE_SIZE  40       /* 单行接收最大长度 */
+#define RX_LINE_SLOTS 4        /* 已完成行的环形队列深度：容纳 V60+F、T#+G 等连续命令 */
 
 /* ======================= 内部状态 ======================= */
 static volatile uint32_t s_ms;                       /* TIM2 1ms 计数 */
@@ -14,8 +15,9 @@ static volatile uint16_t s_tx_tail;                  /* 中断改 */
 
 static volatile char    s_rx_line[RX_LINE_SIZE];
 static volatile uint8_t s_rx_len;
-static volatile char    s_line[RX_LINE_SIZE];
-static volatile uint8_t s_line_ready;                /* 1 = 有一整行待取 */
+static volatile char    s_rxq[RX_LINE_SLOTS][RX_LINE_SIZE];
+static volatile uint8_t s_rx_head;                   /* 中断写：下一行存放位置 */
+static volatile uint8_t s_rx_tail;                   /* 主循环读：下一行取出位置 */
 
 static uint8_t s_inited;
 
@@ -67,11 +69,16 @@ void USART3_IRQHandler(void)
 
         if (c == '\n' || c == '\r')
         {
-            if (s_rx_len > 0 && !s_line_ready)
+            if (s_rx_len > 0)
             {
+                uint8_t next = (uint8_t)((s_rx_head + 1U) % RX_LINE_SLOTS);
                 s_rx_line[s_rx_len] = '\0';
-                memcpy((void *)s_line, (const void *)s_rx_line, s_rx_len + 1);
-                s_line_ready = 1;
+                /* 队列未满才入队；旧实现只有一个槽，V60 与紧随其后的 F 会丢掉 F。 */
+                if (next != s_rx_tail)
+                {
+                    memcpy((void *)s_rxq[s_rx_head], (const void *)s_rx_line, (size_t)s_rx_len + 1U);
+                    s_rx_head = next;
+                }
             }
             s_rx_len = 0;
         }
@@ -141,7 +148,8 @@ static void Usart3_UartInit(uint32_t baud)
     s_tx_head = 0;
     s_tx_tail = 0;
     s_rx_len = 0;
-    s_line_ready = 0;
+    s_rx_head = 0;
+    s_rx_tail = 0;
 }
 
 /* =======================================================================
@@ -182,14 +190,14 @@ uint8_t Usart3_ReadLine(char *out, uint8_t max_len)
 {
     uint8_t i;
 
-    if (!s_line_ready) return 0;
+    if (s_rx_head == s_rx_tail) return 0;
 
-    for (i = 0; i + 1 < max_len && s_line[i] != '\0'; i++)
+    for (i = 0; i + 1 < max_len && s_rxq[s_rx_tail][i] != '\0'; i++)
     {
-        out[i] = s_line[i];
+        out[i] = s_rxq[s_rx_tail][i];
     }
     out[i] = '\0';
-    s_line_ready = 0;
+    s_rx_tail = (uint8_t)((s_rx_tail + 1U) % RX_LINE_SLOTS);
     return 1;
 }
 

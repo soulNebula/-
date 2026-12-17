@@ -31,6 +31,9 @@ void Telemetry_SetMode(char mode);
 /* 最近一次超声波距离（cm），< 0 表示超时/没接模块 */
 void Telemetry_SetDistance(float cm);
 
+/* 自动范围：0 仅避障 / 1 仅循迹 / 2 循迹+避障，会随周期帧的 "auto" 字段上报 */
+void Telemetry_SetAutoScope(uint8_t scope);
+
 /* 最近一次执行的电机指令：'F' 前进 'B' 后退 'L' 左转 'R' 右转
  *                            'X' 原地左旋 'Y' 原地右旋 'S' 停车 '-' 无 */
 void Telemetry_SetMotion(char cmd, uint8_t speed);

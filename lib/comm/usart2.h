@@ -14,6 +14,12 @@
 void     Usart2_Init(uint32_t baud);          /* 重复调用安全 */
 void     Usart2_Write(const char *text);
 void     Usart2_WriteLine(const char *text);
+/* 发送原始字节（SU-03T 串口输入协议是二进制帧 AA 55 ... 55 AA） */
+void     Usart2_SendBytes(const uint8_t *data, uint8_t len);
 uint8_t  Usart2_ReadLine(char *out, uint8_t max_len);
+
+/* 调试用：累计收到的字节数 / 完整行数，用调试器读可判断链路是否通 */
+extern volatile uint32_t g_usart2_rx_bytes;
+extern volatile uint32_t g_usart2_rx_lines;
 
 #endif

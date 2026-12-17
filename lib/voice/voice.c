@@ -5,6 +5,7 @@
 #include "light.h"
 #include "battery.h"
 #include "telemetry.h"
+#include "ultrasonic.h"
 #include <string.h>
 #include <stdio.h>
 
@@ -131,13 +132,54 @@ static void on_q_bat(void)
     Telemetry_ReportBattery(lv, v);
 }
 
-/* 查询距离：结果走串口（调试口 USART1 + 蓝牙 JSON），不占用喇叭播报 */
+/* ======================= SU-03T 串口输入协议（带参数播报） =======================
+ * 帧格式：AA 55 <msgno> <param...> 55 AA
+ * 平台里把"串口输入"行为按 msgno 绑定播报内容，参数可直接插进播报文本。
+ *   msgno 1 = 距离播报（参数 dist：1 字节，单位 cm，整数）
+ *   msgno 2 = 距离无效播报（无参数，例如"没有检测到距离"）
+ * 注意：这里的 msgno 必须与智能公元平台里配置的编号一致。
+ */
+#define VOICE_MSG_DIST        1
+#define VOICE_MSG_DIST_NONE   2
+
+static void Voice_SendFrame(uint8_t msgno, const uint8_t *param, uint8_t plen)
+{
+    uint8_t buf[16];
+    uint8_t n = 0;
+    uint8_t i;
+
+    buf[n++] = 0xAA;
+    buf[n++] = 0x55;
+    buf[n++] = msgno;
+    for (i = 0; i < plen; i++) buf[n++] = param[i];
+    buf[n++] = 0x55;
+    buf[n++] = 0xAA;
+
+    Usart2_SendBytes(buf, n);
+}
+
+/* 查询距离：立即实测一次超声波，把数值按协议发给语音模块播报，
+ * 同时保留调试口与蓝牙 JSON 输出，方便对照。 */
 static void on_q_dist(void)
 {
-    if (s_dist < 0.0f) printf("distance: timeout\r\n");
-    else               printf("distance: %.2f cm\r\n", (double)s_dist);
+    float d = UltrasonicGetLength();     /* 先测距，不用缓存值 */
 
-    Telemetry_ReportDistance(s_dist);
+    s_dist = d;                           /* 回填缓存，供遥测/再次查询 */
+    Voice_SetDistance(d);
+
+    if (d < 0.0f)
+    {
+        printf("distance: timeout\r\n");
+        Voice_SendFrame(VOICE_MSG_DIST_NONE, 0, 0);
+    }
+    else
+    {
+        uint8_t cm = (d > 254.0f) ? 254 : (uint8_t)(d + 0.5f);
+        printf("distance: %.2f cm\r\n", (double)d);
+        Voice_SendFrame(VOICE_MSG_DIST, &cm, 1);
+    }
+
+    Telemetry_ReportDistance(d);          /* 蓝牙 JSON 也发一份 */
 }
 
 /* ======================= 命令表（扩展就在这里加一行） ======================= */
@@ -195,6 +237,7 @@ void Voice_Poll(uint8_t allow_motion)
 
     if (Usart2_ReadLine(line, (uint8_t)sizeof(line)))
     {
+        printf("[VOICE] rx=[%s]\r\n", line);   /* 调试：把收到的命令打到 USART1 */
         str_trim(line);
 
         if (line[0] != '\0')
