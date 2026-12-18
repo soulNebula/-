@@ -12,6 +12,7 @@ static float    s_dist  = -1.0f;
 static char     s_cmd   = '-';
 static uint8_t  s_speed = 0;
 static uint8_t  s_speed_setting = 70; /* 手动速度系数设定值（V0~V100，掉电保存）；与自动/循迹速度无关 */
+static uint8_t  s_auto_speed_setting = 100; /* 自动调速滑块已移除，固定100兼容旧遥测字段 */
 static uint8_t  s_raw_debug;          /* 1 = 循迹探头调试：暂停常规遥测/事件，只由 BT 模块发 L/R 原始值 */
 static uint8_t  s_occ_stream;         /* 1 = OCC 感知流：每100ms发紧凑原始帧 O,ms,dist,oL,oR,cmd,spd */
 static uint32_t s_last_occ_ms;
@@ -155,6 +156,8 @@ static void send_frame(uint32_t ms)
     n = put_u32(b, n, (uint32_t)s_speed);
     n = put_str(b, n, ",\"vset\":");
     n = put_u32(b, n, (uint32_t)s_speed_setting);
+    n = put_str(b, n, ",\"aset\":");
+    n = put_u32(b, n, (uint32_t)s_auto_speed_setting);
     n = put_str(b, n, ",\"dist\":");
     n = put_dist(b, n, s_dist);
     n = put_str(b, n, ",\"oL\":");
@@ -202,6 +205,11 @@ void Telemetry_SetMode(char mode)
 void Telemetry_SetSpeedSetting(uint8_t speed)
 {
     s_speed_setting = (speed > 100U) ? 100U : speed;
+}
+
+void Telemetry_SetAutoSpeedSetting(uint8_t speed)
+{
+    s_auto_speed_setting = (speed > 100U) ? 100U : speed;
 }
 
 void Telemetry_SetRawDebug(uint8_t enable)

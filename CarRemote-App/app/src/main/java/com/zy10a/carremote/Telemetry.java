@@ -13,6 +13,8 @@ public class Telemetry {
     public int speed;
     /** 固件当前手动速度设定值 V0~V100（掉电保存，独立于自动/循迹速度）；旧固件无此字段时为 -1。 */
     public int manualSpeed = -1;
+    /** 固件自动模式速度设定 W20~W100；旧固件无此字段时为 -1。 */
+    public int autoSpeed = -1;
     public float distance = -1f;
     public boolean obstacleLeft;
     public boolean obstacleRight;
@@ -40,6 +42,7 @@ public class Telemetry {
             if (j.has("cmd")) t.cmd = j.getString("cmd");
             if (j.has("spd")) { t.speed = j.getInt("spd"); t.isPeriod = true; }
             if (j.has("vset")) t.manualSpeed = j.getInt("vset");
+            if (j.has("aset")) t.autoSpeed = j.getInt("aset");
             if (j.has("dist")) t.distance = (float) j.getDouble("dist");
             if (j.has("oL")) t.obstacleLeft = j.getInt("oL") == 1;
             if (j.has("oR")) t.obstacleRight = j.getInt("oR") == 1;

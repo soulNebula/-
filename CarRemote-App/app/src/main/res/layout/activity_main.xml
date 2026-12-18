@@ -181,7 +181,7 @@
                         android:id="@+id/autoScroll"
                         android:layout_width="match_parent"
                         android:layout_height="match_parent"
-                        android:fillViewport="true"
+                        android:fillViewport="false"
                         android:scrollbars="none">
 
                         <LinearLayout
@@ -207,132 +207,101 @@
                                 <LinearLayout
                                     android:layout_width="match_parent"
                                     android:layout_height="wrap_content"
+                                    android:gravity="center_vertical"
                                     android:orientation="horizontal">
 
-                                    <LinearLayout
+                                    <TextView
+                                        style="@style/Text.CardTitle"
                                         android:layout_width="0dp"
                                         android:layout_height="wrap_content"
                                         android:layout_weight="1"
-                                        android:orientation="vertical">
+                                        android:text="前方距离" />
 
-                                        <TextView
-                                            style="@style/Text.CardTitle"
-                                            android:layout_width="wrap_content"
-                                            android:layout_height="wrap_content"
-                                            android:text="运行状态" />
-
-                                        <LinearLayout
-                                            android:layout_width="wrap_content"
-                                            android:layout_height="wrap_content"
-                                            android:layout_marginTop="5dp"
-                                            android:gravity="center_vertical"
-                                            android:orientation="horizontal">
-
-                                            <TextView
-                                                android:id="@+id/tvAutoState"
-                                                android:layout_width="wrap_content"
-                                                android:layout_height="wrap_content"
-                                                android:text="待机"
-                                                android:textColor="@color/text"
-                                                android:textSize="20sp"
-                                                android:textStyle="bold" />
-
-                                            <TextView
-                                                android:id="@+id/tvAutoPill"
-                                                style="@style/Text.Pill"
-                                                android:layout_width="wrap_content"
-                                                android:layout_height="wrap_content"
-                                                android:layout_marginStart="8dp"
-                                                android:text="I" />
-                                        </LinearLayout>
-
-                                        <TextView
-                                            android:id="@+id/tvAutoSub"
-                                            style="@style/Text.Tiny"
-                                            android:layout_width="wrap_content"
-                                            android:layout_height="wrap_content"
-                                            android:layout_marginTop="4dp"
-                                            android:text="循迹 + 避障 · 200 ms 回传" />
-                                    </LinearLayout>
-
-                                    <LinearLayout
+                                    <TextView
+                                        android:id="@+id/tvAutoSafePill"
+                                        style="@style/Text.PillGreen"
                                         android:layout_width="wrap_content"
                                         android:layout_height="wrap_content"
-                                        android:gravity="end"
-                                        android:orientation="vertical">
-
-                                        <TextView
-                                            style="@style/Text.Tiny"
-                                            android:layout_width="wrap_content"
-                                            android:layout_height="wrap_content"
-                                            android:text="前方距离" />
-
-                                        <LinearLayout
-                                            android:layout_width="wrap_content"
-                                            android:layout_height="wrap_content"
-                                            android:layout_marginTop="2dp"
-                                            android:gravity="bottom"
-                                            android:orientation="horizontal">
-
-                                            <TextView
-                                                android:id="@+id/tvAutoDist"
-                                                android:layout_width="wrap_content"
-                                                android:layout_height="wrap_content"
-                                                android:includeFontPadding="false"
-                                                android:text="--"
-                                                android:textColor="@color/blue"
-                                                android:textSize="32sp"
-                                                android:textStyle="bold" />
-
-                                            <TextView
-                                                android:layout_width="wrap_content"
-                                                android:layout_height="wrap_content"
-                                                android:layout_marginStart="3dp"
-                                                android:text="cm"
-                                                android:textColor="@color/muted"
-                                                android:textSize="11sp" />
-                                        </LinearLayout>
-                                    </LinearLayout>
+                                        android:text="安全" />
                                 </LinearLayout>
 
                                 <LinearLayout
                                     android:layout_width="match_parent"
                                     android:layout_height="wrap_content"
-                                    android:layout_marginTop="12dp"
+                                    android:layout_marginTop="6dp"
+                                    android:gravity="bottom"
+                                    android:orientation="horizontal">
+
+                                    <TextView
+                                        android:id="@+id/tvAutoDist"
+                                        style="@style/Text.BigNum"
+                                        android:layout_width="wrap_content"
+                                        android:layout_height="wrap_content"
+                                        android:text="--" />
+
+                                    <TextView
+                                        android:layout_width="wrap_content"
+                                        android:layout_height="wrap_content"
+                                        android:layout_marginStart="4dp"
+                                        android:paddingBottom="4dp"
+                                        android:text="cm"
+                                        android:textColor="@color/muted"
+                                        android:textSize="13sp" />
+                                </LinearLayout>
+
+                                <com.zy10a.carremote.DistanceScaleView
+                                    android:id="@+id/distanceScaleAuto"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="22dp"
+                                    android:layout_marginTop="10dp" />
+
+                                <LinearLayout
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="2dp"
+                                    android:orientation="horizontal">
+
+                                    <TextView
+                                        style="@style/Text.Tiny"
+                                        android:layout_width="0dp"
+                                        android:layout_height="wrap_content"
+                                        android:layout_weight="1"
+                                        android:text="0" />
+
+                                    <TextView
+                                        style="@style/Text.Tiny"
+                                        android:layout_width="0dp"
+                                        android:layout_height="wrap_content"
+                                        android:layout_weight="1"
+                                        android:gravity="center"
+                                        android:text="15 cm 急停" />
+
+                                    <TextView
+                                        style="@style/Text.Tiny"
+                                        android:layout_width="0dp"
+                                        android:layout_height="wrap_content"
+                                        android:layout_weight="1"
+                                        android:gravity="center"
+                                        android:text="30 cm 降速" />
+
+                                    <TextView
+                                        style="@style/Text.Tiny"
+                                        android:layout_width="0dp"
+                                        android:layout_height="wrap_content"
+                                        android:layout_weight="1"
+                                        android:gravity="end"
+                                        android:text="100" />
+                                </LinearLayout>
+
+                                <LinearLayout
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="10dp"
                                     android:orientation="horizontal">
 
                                     <LinearLayout
                                         android:layout_width="0dp"
                                         android:layout_height="wrap_content"
-                                        android:layout_weight="1"
-                                        android:background="@drawable/bg_stat_chip"
-                                        android:orientation="vertical"
-                                        android:paddingStart="8dp"
-                                        android:paddingTop="6dp"
-                                        android:paddingEnd="8dp"
-                                        android:paddingBottom="6dp">
-
-                                        <TextView
-                                            style="@style/Text.Tiny"
-                                            android:layout_width="wrap_content"
-                                            android:layout_height="wrap_content"
-                                            android:text="动作" />
-
-                                        <TextView
-                                            android:id="@+id/tvAutoAction"
-                                            android:layout_width="wrap_content"
-                                            android:layout_height="wrap_content"
-                                            android:layout_marginTop="2dp"
-                                            android:text="--"
-                                            android:textColor="@color/text"
-                                            android:textSize="13sp"
-                                            android:textStyle="bold" />
-                                    </LinearLayout>
-
-                                    <LinearLayout
-                                        android:layout_width="0dp"
-                                        android:layout_height="wrap_content"
-                                        android:layout_marginStart="6dp"
                                         android:layout_weight="1"
                                         android:background="@drawable/bg_stat_chip"
                                         android:orientation="vertical"
@@ -354,7 +323,7 @@
                                             android:layout_marginTop="2dp"
                                             android:text="--"
                                             android:textColor="@color/text"
-                                            android:textSize="13sp"
+                                            android:textSize="12sp"
                                             android:textStyle="bold" />
                                     </LinearLayout>
 
@@ -374,27 +343,152 @@
                                             style="@style/Text.Tiny"
                                             android:layout_width="wrap_content"
                                             android:layout_height="wrap_content"
-                                            android:text="转角" />
+                                            android:text="车灯" />
 
                                         <TextView
-                                            android:id="@+id/tvAutoAngle"
+                                            android:id="@+id/tvAutoLight"
                                             android:layout_width="wrap_content"
                                             android:layout_height="wrap_content"
                                             android:layout_marginTop="2dp"
                                             android:text="--"
                                             android:textColor="@color/text"
-                                            android:textSize="13sp"
+                                            android:textSize="12sp"
+                                            android:textStyle="bold" />
+                                    </LinearLayout>
+
+                                    <LinearLayout
+                                        android:layout_width="0dp"
+                                        android:layout_height="wrap_content"
+                                        android:layout_marginStart="6dp"
+                                        android:layout_weight="1"
+                                        android:background="@drawable/bg_stat_chip"
+                                        android:orientation="vertical"
+                                        android:paddingStart="8dp"
+                                        android:paddingTop="6dp"
+                                        android:paddingEnd="8dp"
+                                        android:paddingBottom="6dp">
+
+                                        <TextView
+                                            style="@style/Text.Tiny"
+                                            android:layout_width="wrap_content"
+                                            android:layout_height="wrap_content"
+                                            android:text="光敏 ADC" />
+
+                                        <TextView
+                                            android:id="@+id/tvAutoAdc"
+                                            android:layout_width="wrap_content"
+                                            android:layout_height="wrap_content"
+                                            android:layout_marginTop="2dp"
+                                            android:text="--"
+                                            android:textColor="@color/text"
+                                            android:textSize="12sp"
                                             android:textStyle="bold" />
                                     </LinearLayout>
                                 </LinearLayout>
+                            </LinearLayout>
 
-                                <TextView
-                                    android:id="@+id/tvAutoHint"
-                                    style="@style/Text.Hint"
+                            <!-- 自动运行状态（紧凑卡片） -->
+                            <LinearLayout
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="8dp"
+                                android:background="@drawable/bg_card"
+                                android:elevation="1dp"
+                                android:orientation="vertical"
+                                android:paddingStart="14dp"
+                                android:paddingTop="10dp"
+                                android:paddingEnd="14dp"
+                                android:paddingBottom="10dp">
+
+                                <LinearLayout
                                     android:layout_width="match_parent"
                                     android:layout_height="wrap_content"
-                                    android:layout_marginTop="10dp"
-                                    android:text="选择自动范围会自动启动；已运行时按该范围继续自动运行" />
+                                    android:gravity="center_vertical"
+                                    android:orientation="horizontal">
+
+                                    <TextView
+                                        style="@style/Text.CardTitle"
+                                        android:layout_width="wrap_content"
+                                        android:layout_height="wrap_content"
+                                        android:text="运行状态" />
+
+                                    <TextView
+                                        android:id="@+id/tvAutoState"
+                                        android:layout_width="wrap_content"
+                                        android:layout_height="wrap_content"
+                                        android:layout_marginStart="8dp"
+                                        android:text="待机"
+                                        android:textColor="@color/text"
+                                        android:textSize="16sp"
+                                        android:textStyle="bold" />
+
+                                    <TextView
+                                        android:id="@+id/tvAutoPill"
+                                        style="@style/Text.Pill"
+                                        android:layout_width="wrap_content"
+                                        android:layout_height="wrap_content"
+                                        android:layout_marginStart="6dp"
+                                        android:text="I" />
+
+                                    <TextView
+                                        android:id="@+id/tvAutoSub"
+                                        style="@style/Text.Tiny"
+                                        android:layout_width="0dp"
+                                        android:layout_height="wrap_content"
+                                        android:layout_weight="1"
+                                        android:gravity="end"
+                                        android:text="循迹 + 避障" />
+                                </LinearLayout>
+
+                                <LinearLayout
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="6dp"
+                                    android:gravity="center_vertical"
+                                    android:orientation="horizontal">
+
+                                    <TextView
+                                        style="@style/Text.Tiny"
+                                        android:layout_width="wrap_content"
+                                        android:layout_height="wrap_content"
+                                        android:text="动作" />
+
+                                    <TextView
+                                        android:id="@+id/tvAutoAction"
+                                        android:layout_width="wrap_content"
+                                        android:layout_height="wrap_content"
+                                        android:layout_marginStart="5dp"
+                                        android:text="--"
+                                        android:textColor="@color/text"
+                                        android:textSize="12sp"
+                                        android:textStyle="bold" />
+
+                                    <TextView
+                                        style="@style/Text.Tiny"
+                                        android:layout_width="wrap_content"
+                                        android:layout_height="wrap_content"
+                                        android:layout_marginStart="16dp"
+                                        android:text="转角" />
+
+                                    <TextView
+                                        android:id="@+id/tvAutoAngle"
+                                        android:layout_width="wrap_content"
+                                        android:layout_height="wrap_content"
+                                        android:layout_marginStart="5dp"
+                                        android:text="--"
+                                        android:textColor="@color/text"
+                                        android:textSize="12sp"
+                                        android:textStyle="bold" />
+
+                                    <TextView
+                                        android:id="@+id/tvAutoHint"
+                                        style="@style/Text.Tiny"
+                                        android:layout_width="0dp"
+                                        android:layout_height="wrap_content"
+                                        android:layout_weight="1"
+                                        android:gravity="end"
+                                        android:text="选择范围会自动启动" />
+                                </LinearLayout>
                             </LinearLayout>
 
                             <!-- 自动范围 -->
@@ -544,6 +638,7 @@
                                     android:focusable="true"
                                     android:gravity="center_vertical"
                                     android:orientation="horizontal"
+                                    android:visibility="gone"
                                     android:paddingStart="11dp"
                                     android:paddingTop="9dp"
                                     android:paddingEnd="11dp"
@@ -591,22 +686,29 @@
                                     android:layout_width="match_parent"
                                     android:layout_height="wrap_content"
                                     android:layout_marginTop="8dp"
-                                    android:text="发送 T0 / T1 / T2 后自动启动 · 也可点底部「启动」或按车上 PA15" />
+                                    android:text="仅提供 T1 仅循迹 / T2 循迹+避障 · 选择后自动启动，也可点底部「启动」或按车上 PA15" />
                             </LinearLayout>
+
                         </LinearLayout>
                     </ScrollView>
 
                     <!-- 手动模式内容 -->
-                    <LinearLayout
+                    <ScrollView
                         android:id="@+id/manualBody"
                         android:layout_width="match_parent"
                         android:layout_height="match_parent"
-                        android:orientation="vertical"
-                        android:paddingStart="16dp"
-                        android:paddingTop="10dp"
-                        android:paddingEnd="16dp"
-                        android:paddingBottom="2dp"
+                        android:fillViewport="false"
+                        android:scrollbars="none"
                         android:visibility="gone">
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:orientation="vertical"
+                            android:paddingStart="16dp"
+                            android:paddingTop="10dp"
+                            android:paddingEnd="16dp"
+                            android:paddingBottom="8dp">
 
                         <!-- 距离 -->
                         <LinearLayout
@@ -806,9 +908,8 @@
                         <!-- 摇杆 -->
                         <LinearLayout
                             android:layout_width="match_parent"
-                            android:layout_height="0dp"
+                            android:layout_height="wrap_content"
                             android:layout_marginTop="10dp"
-                            android:layout_weight="1"
                             android:background="@drawable/bg_card"
                             android:elevation="1dp"
                             android:orientation="vertical"
@@ -840,17 +941,98 @@
 
                             <FrameLayout
                                 android:layout_width="match_parent"
-                                android:layout_height="0dp"
-                                android:layout_marginTop="6dp"
-                                android:layout_weight="1">
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="8dp">
 
-                                <com.zy10a.carremote.DroneStickView
-                                    android:id="@+id/stick"
+                                <LinearLayout
                                     android:layout_width="match_parent"
-                                    android:layout_height="match_parent"
-                                    android:layout_gravity="center" />
-                            </FrameLayout>
+                                    android:layout_height="wrap_content"
+                                    android:gravity="center"
+                                    android:orientation="vertical">
 
+                                    <TextView
+                                        android:id="@+id/btnDriveForward"
+                                        android:layout_width="116dp"
+                                        android:layout_height="90dp"
+                                        android:background="@drawable/bg_drive_key"
+                                        android:clickable="true"
+                                        android:focusable="true"
+                                        android:fontFamily="sans-serif-medium"
+                                        android:gravity="center"
+                                        android:lineSpacingExtra="4dp"
+                                        android:text="▲&#10;前进"
+                                        android:textColor="@color/dpad_key_text"
+                                        android:textSize="15sp" />
+
+                                    <LinearLayout
+                                        android:layout_width="match_parent"
+                                        android:layout_height="wrap_content"
+                                        android:layout_marginTop="10dp"
+                                        android:gravity="center"
+                                        android:orientation="horizontal">
+
+                                        <TextView
+                                            android:id="@+id/btnDriveLeft"
+                                            android:layout_width="0dp"
+                                            android:layout_height="94dp"
+                                            android:layout_weight="1"
+                                            android:background="@drawable/bg_drive_key"
+                                            android:clickable="true"
+                                            android:focusable="true"
+                                            android:fontFamily="sans-serif-medium"
+                                            android:gravity="center"
+                                            android:lineSpacingExtra="4dp"
+                                            android:text="◀&#10;左转"
+                                            android:textColor="@color/dpad_key_text"
+                                            android:textSize="15sp" />
+
+                                        <TextView
+                                            android:id="@+id/btnDriveStop"
+                                            android:layout_width="88dp"
+                                            android:layout_height="88dp"
+                                            android:layout_marginStart="10dp"
+                                            android:layout_marginEnd="10dp"
+                                            android:background="@drawable/bg_drive_stop"
+                                            android:clickable="true"
+                                            android:focusable="true"
+                                            android:fontFamily="sans-serif-medium"
+                                            android:gravity="center"
+                                            android:text="急停"
+                                            android:textColor="@color/dpad_stop_text"
+                                            android:textSize="15sp" />
+
+                                        <TextView
+                                            android:id="@+id/btnDriveRight"
+                                            android:layout_width="0dp"
+                                            android:layout_height="94dp"
+                                            android:layout_weight="1"
+                                            android:background="@drawable/bg_drive_key"
+                                            android:clickable="true"
+                                            android:focusable="true"
+                                            android:fontFamily="sans-serif-medium"
+                                            android:gravity="center"
+                                            android:lineSpacingExtra="4dp"
+                                            android:text="▶&#10;右转"
+                                            android:textColor="@color/dpad_key_text"
+                                            android:textSize="15sp" />
+                                    </LinearLayout>
+
+                                    <TextView
+                                        android:id="@+id/btnDriveBack"
+                                        android:layout_width="116dp"
+                                        android:layout_height="90dp"
+                                        android:layout_marginTop="10dp"
+                                        android:background="@drawable/bg_drive_key"
+                                        android:clickable="true"
+                                        android:focusable="true"
+                                        android:fontFamily="sans-serif-medium"
+                                        android:gravity="center"
+                                        android:lineSpacingExtra="4dp"
+                                        android:text="▼&#10;后退"
+                                        android:textColor="@color/dpad_key_text"
+                                        android:textSize="15sp" />
+                                </LinearLayout>
+                            </FrameLayout>
                             <LinearLayout
                                 android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
@@ -894,9 +1076,10 @@
                                 android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
                                 android:layout_marginTop="6dp"
-                                android:text="推摇杆或点「语音」说话才动 · 松手停车" />
+                                android:text="按住方向按键移动，松手立即停车；默认40%低速，避免打滑" />
                         </LinearLayout>
-                    </LinearLayout>
+                        </LinearLayout>
+                    </ScrollView>
                 </FrameLayout>
 
                 <!-- 底部操作 -->
@@ -1815,7 +1998,8 @@
                     android:clickable="true"
                     android:focusable="true"
                     android:gravity="center"
-                    android:orientation="vertical">
+                    android:orientation="vertical"
+                    android:visibility="gone">
 
                     <ImageView
                         android:id="@+id/imgTabMap"
@@ -1916,7 +2100,7 @@
                 style="@style/Text.PillBlue"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="v3.7" />
+                android:text="v4.3" />
         </LinearLayout>
 
         <ScrollView
@@ -2296,7 +2480,7 @@
                             style="@style/Text.Muted"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="3.7" />
+                            android:text="4.3" />
                     </LinearLayout>
 
                     <LinearLayout
@@ -2316,7 +2500,7 @@
                             style="@style/Text.Muted"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="v1.9" />
+                            android:text="v2.4" />
                     </LinearLayout>
 
                     <LinearLayout

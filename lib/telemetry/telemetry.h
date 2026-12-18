@@ -42,6 +42,9 @@ void Telemetry_SetMotion(char cmd, uint8_t speed);
  * 注意它只影响手动命令的 s_speed，不改变自动/循迹使用的固定速度。 */
 void Telemetry_SetSpeedSetting(uint8_t speed);
 
+/* 自动模式速度系数 W0~W100，随周期帧 "aset" 上报；仅影响循迹/自动前进，不改变手动速度 */
+void Telemetry_SetAutoSpeedSetting(uint8_t speed);
+
 /* 循迹调试模式：1=暂停周期帧/事件/查询应答（避免占用9600串口），0=恢复正常遥测并重新对齐节拍 */
 void Telemetry_SetRawDebug(uint8_t enable);
 

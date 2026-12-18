@@ -19,7 +19,8 @@
 static volatile uint8_t s_manual;     /* 1 = 手动模式（蓝牙在控制） */
 static uint32_t s_last_cmd_ms;        /* 上一次收到命令的时间 */
 static uint8_t  s_speed = BT_SPEED_DEFAULT;
-static uint8_t  s_auto_scope = 2;     /* 自动范围：0 仅避障 / 1 仅循迹 / 2 循迹+避障 */
+static uint8_t  s_auto_speed = 100;   /* 自动调速W已移除；保留固定100以兼容遥测/旧接口，自动按原固定速度运行 */
+static uint8_t  s_auto_scope = 2;     /* 自动范围：1 仅循迹 / 2 循迹+避障 */
 static uint8_t  s_stopped;            /* 1 = 超时已刹停，等待新的运动命令或显式 A */
 static volatile uint8_t s_start_request; /* 待机时收到软件启动请求：0 无 / 1 自动运行 / 2 手动待命 */
 static volatile uint8_t s_start_manual;  /* 软件启动是否以“手动待命（已刹停）”进入运行循环 */
@@ -70,6 +71,7 @@ static void BT_Execute(const char *line, uint8_t allow_motion)
         SpeedStore_RequestSave(s_speed);                 /* 防抖后写入 Flash，掉电保持；只作用于手动速度 */
         Usart3_WriteLine("OK");
         return;                                          /* 仅调速：不进入手动、不续期失联计时 */
+
     }
 
     case 'A':                                            /* 交回自动模式 */
@@ -160,7 +162,7 @@ static void BT_Execute(const char *line, uint8_t allow_motion)
     }
 
     case 'T':                                            /* 自动范围 T0 仅避障 / T1 仅循迹 / T2 循迹+避障 */
-        if (line[1] >= '0' && line[1] <= '2')
+        if (line[1] >= '1' && line[1] <= '2')
         {
             s_auto_scope = (uint8_t)(line[1] - '0');
             Telemetry_SetAutoScope(s_auto_scope);
@@ -234,6 +236,7 @@ void BT_Init(void)
     SpeedStore_Init();
     s_speed = SpeedStore_GetSpeed();  /* 上电恢复上次手动百分比；不影响自动/循迹的固定速度 */
     Telemetry_SetSpeedSetting(s_speed);
+    Telemetry_SetAutoSpeedSetting(s_auto_speed);
 
     Usart3_Init(USART3_BAUD);        /* 重复调用安全，真正初始化只做一次 */
     Usart3_WriteLine("{\"e\":\"LINK\",\"ready\":1}"); /* 只发一次，上位机看到这行说明链路正常 */
@@ -352,4 +355,9 @@ void BT_TrackDebugTick(void)
 uint8_t BT_GetAutoScope(void)
 {
     return s_auto_scope;
+}
+
+uint8_t BT_GetAutoSpeed(void)
+{
+    return s_auto_speed;
 }

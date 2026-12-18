@@ -23,6 +23,7 @@ import android.speech.RecognizerIntent;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
 import android.view.View;
+import android.view.MotionEvent;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
@@ -80,8 +81,11 @@ public class MainActivity extends Activity {
     private static final int MODE_MANUAL = 1;
 
     /** 手动速度百分比：0~100，默认 60%；语音加减速每次 10%。 */
-    private static final int SPEED_DEFAULT = 60;
+    private static final int SPEED_DEFAULT = 40;
     private static final int SPEED_STEP = 10;
+    private static final int VOICE_MOVE_SPEED = 40;
+    private static final float VOICE_FULL_SPEED_CM_S = 40f;
+    private static final float VOICE_MOVE_DISTANCE_CM = 50f;
 
     private static final int MAX_RAW_ASCII = 22;
     /** 低频看门狗+动作续发节拍：从 500ms 降到 100ms，即使首帧偶发丢失也能在 0.1s 内补发方向。 */
@@ -112,7 +116,8 @@ public class MainActivity extends Activity {
     // 遥控页
     private TextView tvDevName, tvDevState, tvAutoState, tvAutoPill, tvAutoSub, tvAutoDist,
             tvAutoAction, tvAutoObstacle, tvAutoAngle, tvAutoHint, tvSafePill, tvDist,
-            tvObstacle, tvLight, tvAdc, tvJoyState, tvManualHint;
+            tvObstacle, tvLight, tvAdc, tvJoyState, tvManualHint,
+            tvAutoSafePill, tvAutoLight, tvAutoAdc;
     private SeekBar seekSpeed;
     private TextView tvSpeedPercent;
     private View connDot, btnConnect, btnSettings, segAuto, segManual, autoScroll, manualBody,
@@ -120,8 +125,7 @@ public class MainActivity extends Activity {
             btnLight, tabRemote, tabData;
     private ImageView imgTabRemote, imgTabData;
     private TextView tvTabRemote, tvTabData;
-    private DistanceScaleView distanceScale;
-    private DroneStickView stick;
+    private DistanceScaleView distanceScale, distanceScaleAuto;
 
     // 数据页
     private TextView tvChartDist, tvChartSafe, tvChartPeak, tvDataMode, tvDataCmd, tvDataSpd,
@@ -161,6 +165,25 @@ public class MainActivity extends Activity {
     private long lastSpeedTxMs = 0L;
     private boolean speedDragging = false;
     private long speedEditUntilMs = 0L;
+    private boolean voicePulseActive = false;
+    private char voicePulseCmd = 0;
+    private final Runnable voicePulseStop = new Runnable() {
+        @Override public void run() {
+            if (!voicePulseActive) return;
+            char cmd = voicePulseCmd;
+            voicePulseActive = false;
+            if (currentMotion == cmd) {
+                resetLocalInput(true);
+                sendCommand("S", true);
+                sendCommand("V" + speed, false); // 恢复用户手动速度，语音临时40%不写回
+                updateJoyState('S');
+                showManualHint("语音限距完成：约 50 cm 后已自动停车", 2200);
+                toast("语音前后退：已行驶约 50 cm，自动停车");
+            } else {
+                sendCommand("V" + speed, false);
+            }
+        }
+    };
     private float deadzone = 0.28f;
     private boolean chartPaused = false;
     private boolean scanning = false;
@@ -256,6 +279,11 @@ public class MainActivity extends Activity {
                     appendTerminal("[LINK] 蓝牙串口已连接");
                     addEvent(nowClock(), "链路已连接", COLOR_GREEN);
                     startHousekeeping();
+                    // 每次重连先退出可能残留的 OCC 原始流/循迹调试流，确保恢复普通 JSON（含 dist 距离）遥测。
+                    // 之前若 APP 在 OCC/调试中异常退出，固件可能仍停在 N1/K1，只发 O,.. 或 L:n,R:n，导致距离一直不显示。
+                    sendCommand("N0", false);
+                    sendCommand("K0", false);
+                    prefs.edit().putBoolean("track_debug_dirty", false).apply();
                     // 若上次调试模式/进程异常退出时没来得及发 K0，新连接先恢复固件普通遥测。
                     if (prefs.getBoolean("track_debug_dirty", false)) {
                         if (sendCommand("K0", false)) {
@@ -264,6 +292,9 @@ public class MainActivity extends Activity {
                     }
                     // 握手只同步自动范围；T 不进入手动，待机也允许。
                     sendCommand("T" + scope, true);
+                    // 同步手动按键默认低速：升级后旧固件保存的60%会被降为40%。
+                    sendCommand("V" + speed, true);
+                    speedEditUntilMs = System.currentTimeMillis() + 800L;
                     break;
                 case BluetoothService.MSG_DISCONNECTED: {
                     boolean hadLink = connected || connecting;
@@ -453,6 +484,10 @@ public class MainActivity extends Activity {
         tvAutoPill = findViewById(R.id.tvAutoPill);
         tvAutoSub = findViewById(R.id.tvAutoSub);
         tvAutoDist = findViewById(R.id.tvAutoDist);
+        tvAutoSafePill = findViewById(R.id.tvAutoSafePill);
+        distanceScaleAuto = findViewById(R.id.distanceScaleAuto);
+        tvAutoLight = findViewById(R.id.tvAutoLight);
+        tvAutoAdc = findViewById(R.id.tvAutoAdc);
         tvAutoAction = findViewById(R.id.tvAutoAction);
         tvAutoObstacle = findViewById(R.id.tvAutoObstacle);
         tvAutoAngle = findViewById(R.id.tvAutoAngle);
@@ -515,7 +550,7 @@ public class MainActivity extends Activity {
         tvTabData = findViewById(R.id.tvTabData);
 
         distanceScale = findViewById(R.id.distanceScale);
-        stick = findViewById(R.id.stick);
+        setupDriveButtons();
 
         tvChartDist = findViewById(R.id.tvChartDist);
         tvChartSafe = findViewById(R.id.tvChartSafe);
@@ -556,8 +591,13 @@ public class MainActivity extends Activity {
     private void restorePrefs() {
         scope = prefs.contains("auto_scope") ? prefs.getInt("auto_scope", 2)
                 : prefs.getInt("auto_scope_index", 2);
-        if (scope < 0 || scope > 2) scope = 2;
+        if (scope < 1 || scope > 2) scope = 2;
         speed = clampSpeed(prefs.getInt("speed", SPEED_DEFAULT));
+        // v3.9：手动控制改为低速方向按键；首次升级把旧的60%+手动速度降为不滑的40%。
+        if (!prefs.getBoolean("manual_button_speed40", false)) {
+            if (speed > 40) speed = 40;
+            prefs.edit().putInt("speed", speed).putBoolean("manual_button_speed40", true).apply();
+        }
         seekSpeed.setProgress(speed);
         int sens = Math.max(0, Math.min(100, prefs.getInt("sens", 55)));
         seekSens.setProgress(sens);
@@ -695,51 +735,7 @@ public class MainActivity extends Activity {
             }
         });
 
-        stick.setOnStickListener(new DroneStickView.OnStickListener() {
-            @Override
-            public void onStick(float x, float y) {
-                if (!connected || telemetryStale || !carRunning) {
-                    warnDriveNotReady();
-                    return;
-                }
-                float mag = (float) Math.sqrt(x * x + y * y);
-                char cmd;
-                if (mag < deadzone) {
-                    cmd = 'S';
-                } else if (Math.abs(y) > Math.abs(x) * 1.15f) {
-                    cmd = y < 0 ? 'F' : 'B';
-                } else {
-                    cmd = x < 0 ? 'L' : 'R';
-                }
-                if (cmd == currentMotion) return;
-
-                if (cmd == 'S') {
-                    // 回到死区必须刹停；即使这一帧写失败也立即停止后续续发，不再续发旧动作。
-                    sendCommand("S", true);
-                    sendStopRedundant();
-                    currentMotion = 'S';
-                    lastDriveSendMs = System.currentTimeMillis();
-                    updateJoyState('S');
-                } else if (startMotion(cmd, true)) {
-                    haptic();
-                }
-            }
-
-            @Override
-            public void onRelease() {
-                stick.reset();
-                if (currentMotion != 'S') {
-                    if (connected && bt.isConnected() && !telemetryStale) {
-                        sendCommand("S", true);
-                        sendStopRedundant();
-                        haptic();
-                    }
-                    currentMotion = 'S';
-                    lastDriveSendMs = System.currentTimeMillis();
-                }
-                updateJoyState('S');
-            }
-        });
+        // 手动控制已改为方向按键（按下移动、松手停车），初始化见 setupDriveButtons。
     }
 
     // ========================= 页面 / 模式 =========================
@@ -913,7 +909,6 @@ public class MainActivity extends Activity {
         ((TextView) segManual).setTextColor(getColor(manual ? R.color.blue : R.color.muted));
         autoScroll.setVisibility(manual ? View.GONE : View.VISIBLE);
         manualBody.setVisibility(manual ? View.VISIBLE : View.GONE);
-        stick.reset();
         updateJoyState('S');
     }
 
@@ -922,15 +917,30 @@ public class MainActivity extends Activity {
             toast("请先连接蓝牙串口");
             return;
         }
+        if (uiMode == MODE_AUTO) {
+            // 自动模式下的红色「停车」：停止小车程序，但保持自动模式页面与自动范围，不跳手动。
+            resetLocalInput(true);
+            if (carRunning && sendCommand("H", true)) {
+                stopPendingSince = System.currentTimeMillis();
+                manualMode = false;
+                carRunning = false;
+                updateStartButton();
+                updateManualHint();
+                showManualHint("已发送自动停车 H：小车退出运行回待机，保持在自动模式页面", 2200);
+                toast("自动模式已停车，保持在自动模式；点「启动」可重新自动运行");
+            } else {
+                // 已在待机则无需切手动，仅复位启动按钮显示。
+                carRunning = false;
+                updateStartButton();
+                updateManualHint();
+                showManualHint("小车已处于待机，保持在自动模式页面", 1800);
+            }
+            return;
+        }
         boolean sent = sendCommand("S", true);
         resetLocalInput(true);
         if (page != PAGE_REMOTE) setPage(PAGE_REMOTE);
-        if (uiMode != MODE_MANUAL) {
-            applyModeUiVisual(MODE_MANUAL);
-        } else {
-            stick.reset();
-            updateJoyState('S');
-        }
+        updateJoyState('S');
         if (sent) showManualHint("已发送停车 S，松手/停止后不会自动恢复动作", 1800);
     }
 
@@ -943,6 +953,7 @@ public class MainActivity extends Activity {
             toast("遥测超时，暂不允许切换自动模式；请检查小车供电和蓝牙链路");
             return;
         }
+        if (s < 1) s = 2; // T0 仅避障已移除
         if (!sendCommand("T" + s, true)) return;
         setScope(s, false);
         boolean running = carRunning;
@@ -966,12 +977,12 @@ public class MainActivity extends Activity {
     }
 
     private void setScope(int s, boolean send) {
-        scope = Math.max(0, Math.min(2, s));
+        scope = Math.max(1, Math.min(2, s));
         prefs.edit().putInt("auto_scope", scope).apply();
-        optT0.setBackgroundResource(scope == 0 ? R.drawable.bg_range_selected : R.drawable.bg_range_normal);
+        optT0.setBackgroundResource(R.drawable.bg_range_normal);
         optT1.setBackgroundResource(scope == 1 ? R.drawable.bg_range_selected : R.drawable.bg_range_normal);
         optT2.setBackgroundResource(scope == 2 ? R.drawable.bg_range_selected : R.drawable.bg_range_normal);
-        radioT0.setBackgroundResource(scope == 0 ? R.drawable.bg_radio_on : R.drawable.bg_radio_off);
+        radioT0.setBackgroundResource(R.drawable.bg_radio_off);
         radioT1.setBackgroundResource(scope == 1 ? R.drawable.bg_radio_on : R.drawable.bg_radio_off);
         radioT2.setBackgroundResource(scope == 2 ? R.drawable.bg_radio_on : R.drawable.bg_radio_off);
         tvAutoSub.setText(scopeName(scope) + " · 200 ms 回传");
@@ -980,7 +991,6 @@ public class MainActivity extends Activity {
 
     private String scopeName(int s) {
         switch (s) {
-            case 0: return "仅避障";
             case 1: return "仅循迹";
             default: return "循迹 + 避障";
         }
@@ -1907,10 +1917,16 @@ public class MainActivity extends Activity {
 
     /** 从静止起步先发当前速度档；方向改变只发新方向。只在 canDriveNow 时调用。 */
     private boolean startMotion(char cmd, boolean log) {
+        return startMotion(cmd, log, -1);
+    }
+
+    /** overrideSpeed>=0 时仅本次运动使用临时速度（例如手机语音前后退限距），不改用户手动速度设置。 */
+    private boolean startMotion(char cmd, boolean log, int overrideSpeed) {
         if (cmd == 'S' || !canDriveNow()) return false;
         boolean fromRest = currentMotion == 'S';
         if (fromRest) {
-            if (!sendCommand("V" + speed, true)) return false;
+            int useSpeed = overrideSpeed >= 0 ? clampSpeed(overrideSpeed) : speed;
+            if (!sendCommand("V" + useSpeed, true)) return false;
         }
         if (!sendCommand(String.valueOf(cmd), log)) return false;
         currentMotion = cmd;
@@ -1919,10 +1935,76 @@ public class MainActivity extends Activity {
         return true;
     }
 
+    /** 手动方向按键：按住持续发送当前方向，松手立即 S 刹停；取代原有模拟摇杆。 */
+    private void setupDriveButtons() {
+        bindDriveButton(findViewById(R.id.btnDriveForward), 'F');
+        bindDriveButton(findViewById(R.id.btnDriveBack), 'B');
+        bindDriveButton(findViewById(R.id.btnDriveLeft), 'L');
+        bindDriveButton(findViewById(R.id.btnDriveRight), 'R');
+        findViewById(R.id.btnDriveStop).setOnClickListener(v -> {
+            if (currentMotion != 'S') {
+                if (connected && bt.isConnected() && !telemetryStale) {
+                    sendCommand("S", true);
+                    sendStopRedundant();
+                }
+                resetLocalInput(true);
+                updateJoyState('S');
+                haptic();
+            }
+        });
+    }
+
+    private void bindDriveButton(View button, char cmd) {
+        button.setOnTouchListener((v, event) -> {
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    v.setPressed(true);
+                    v.setAlpha(0.9f);
+                    pressDriveButton(cmd);
+                    return true;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    v.setPressed(false);
+                    v.setAlpha(1f);
+                    releaseDriveButton(cmd);
+                    return true;
+                default:
+                    return true;
+            }
+        });
+    }
+
+    private void pressDriveButton(char cmd) {
+        if (!canDriveNow()) {
+            warnDriveNotReady();
+            return;
+        }
+        if (currentMotion == cmd) return;
+        if (voicePulseActive) {
+            voicePulseActive = false;
+            mainHandler.removeCallbacks(voicePulseStop);
+        }
+        if (startMotion(cmd, true)) haptic();
+    }
+
+    private void releaseDriveButton(char cmd) {
+        if (currentMotion != cmd) return;
+        if (connected && bt.isConnected() && !telemetryStale) {
+            sendCommand("S", true);
+            sendStopRedundant();
+        }
+        resetLocalInput(true);
+        updateJoyState('S');
+        haptic();
+    }
+
     private void resetLocalInput(boolean resetView) {
+        if (voicePulseActive) {
+            voicePulseActive = false;
+            mainHandler.removeCallbacks(voicePulseStop);
+        }
         currentMotion = 'S';
         lastDriveSendMs = System.currentTimeMillis();
-        if (resetView && stick != null) stick.reset();
     }
 
     private void warnDriveNotReady() {
@@ -2040,7 +2122,7 @@ public class MainActivity extends Activity {
                 if (now - lastRejectToastMs > 1200) {
                     lastRejectToastMs = now;
                     toast("小车返回 ERR：命令 " + lastSentCommand +
-                            " 被拒绝。请确认板上固件为最新 v1.9（支持 G/G1/N1/H），并检查小车是否处于待机可启动状态");
+                            " 被拒绝。请确认板上固件为最新 v2.4（支持 G/G1/H），并检查小车是否处于待机可启动状态");
                     updateManualHint();
                 }
             }
@@ -2151,9 +2233,12 @@ public class MainActivity extends Activity {
         tvObstacle.setTextColor(t.obstacleLeft || t.obstacleRight ? COLOR_RED : COLOR_GREEN_TEXT);
         tvLight.setText(t.light ? "亮" : "灭");
         tvLight.setTextColor(t.light ? COLOR_AMBER : COLOR_MUTED);
+        tvAutoLight.setText(t.light ? "亮" : "灭");
+        tvAutoLight.setTextColor(t.light ? COLOR_AMBER : COLOR_MUTED);
         lightOn = t.light;                 // 以真实遥测为准（含光敏自动灯光引起的变化）
         updateLightUi();
         tvAdc.setText(String.valueOf(t.adc));
+        tvAutoAdc.setText(String.valueOf(t.adc));
 
         String modeName = modeName(t.mode);
         tvAutoState.setText(modeName);
@@ -2183,7 +2268,7 @@ public class MainActivity extends Activity {
         tvDataTime.setText(shortRunTime(t.time));
         tvFrame.setText(t.raw);
 
-        if (t.autoScope >= 0 && t.autoScope <= 2 && t.autoScope != scope) {
+        if (t.autoScope >= 1 && t.autoScope <= 2 && t.autoScope != scope) {
             setScope(t.autoScope, false);
         }
 
@@ -2207,6 +2292,7 @@ public class MainActivity extends Activity {
             prefs.edit().putInt("speed", speed).apply();
             applySpeedUi();
         }
+        // 自动速度以手机滑杆为唯一权威：不再用固件遥测 aset 回写滑杆，避免旧固件默认值覆盖用户设定。
         updateMapping(t);
         updateStartButton();
     }
@@ -2220,6 +2306,8 @@ public class MainActivity extends Activity {
         tvAutoObstacle.setText("--");
         tvAutoObstacle.setTextColor(COLOR_MUTED);
         tvAutoAngle.setText("--");
+        tvAutoLight.setText("--");
+        tvAutoAdc.setText("--");
         setDistance(-1f);
         tvObstacle.setText("--");
         tvObstacle.setTextColor(COLOR_MUTED);
@@ -2265,6 +2353,10 @@ public class MainActivity extends Activity {
             tvChartDist.setText("--");
             setSafePill("无信号", R.drawable.bg_pill_gray, COLOR_MUTED);
             distanceScale.setValue(-1f);
+            tvAutoSafePill.setText("无信号");
+            tvAutoSafePill.setBackgroundResource(R.drawable.bg_pill_gray);
+            tvAutoSafePill.setTextColor(COLOR_MUTED);
+            distanceScaleAuto.setValue(-1f);
             return;
         }
         String s = String.format(Locale.US, "%.1f", d);
@@ -2272,9 +2364,15 @@ public class MainActivity extends Activity {
         tvAutoDist.setText(s);
         tvChartDist.setText(s);
         distanceScale.setValue(d);
-        if (d < 15f) setSafePill("危险", R.drawable.bg_pill_red, 0xFFB91C1C);
-        else if (d < 30f) setSafePill("注意", R.drawable.bg_pill_amber, COLOR_AMBER_TEXT);
-        else setSafePill("安全", R.drawable.bg_pill_green, COLOR_GREEN_TEXT);
+        distanceScaleAuto.setValue(d);
+        int safeBg, safeColor; String safeText;
+        if (d < 15f) { safeText = "危险"; safeBg = R.drawable.bg_pill_red; safeColor = 0xFFB91C1C; }
+        else if (d < 30f) { safeText = "注意"; safeBg = R.drawable.bg_pill_amber; safeColor = COLOR_AMBER_TEXT; }
+        else { safeText = "安全"; safeBg = R.drawable.bg_pill_green; safeColor = COLOR_GREEN_TEXT; }
+        setSafePill(safeText, safeBg, safeColor);
+        tvAutoSafePill.setText(safeText);
+        tvAutoSafePill.setBackgroundResource(safeBg);
+        tvAutoSafePill.setTextColor(safeColor);
     }
 
     private void setSafePill(String text, int bg, int color) {
@@ -2474,7 +2572,7 @@ public class MainActivity extends Activity {
                 if (sendCommand("S", true)) {
                     resetLocalInput(true);
                     if (uiMode != MODE_MANUAL) applyModeUiVisual(MODE_MANUAL);
-                    else { stick.reset(); updateJoyState('S'); }
+                    else { updateJoyState('S'); }
                     action = "停车";
                 }
             } else if (s.contains("加速") || s.contains("快一点")) {
@@ -2512,8 +2610,30 @@ public class MainActivity extends Activity {
                 }
                 if (cmd != 0) {
                     if (uiMode != MODE_MANUAL) applyModeUiVisual(MODE_MANUAL);
-                    // 语音动作由 housekeeping 续发，直到说“停车/自动”或切页/断连。
-                    if (startMotion(cmd, true)) action = name;
+                    if (voicePulseActive) {
+                        voicePulseActive = false;
+                        mainHandler.removeCallbacks(voicePulseStop);
+                        sendCommand("S", true);
+                        resetLocalInput(true);
+                    }
+                    if (cmd == 'F' || cmd == 'B') {
+                        // 手机语音前后退：临时限速40%，只走约50cm后自动停，随后恢复手动速度。
+                        int useSpeed = Math.min(clampSpeed(speed), VOICE_MOVE_SPEED);
+                        if (useSpeed < 20) useSpeed = 20;
+                        sendCommand("V" + useSpeed, true);
+                        if (startMotion(cmd, true, useSpeed)) {
+                            voicePulseActive = true;
+                            voicePulseCmd = cmd;
+                            int durationMs = Math.round(VOICE_MOVE_DISTANCE_CM * 1000f /
+                                    (VOICE_FULL_SPEED_CM_S * useSpeed / 100f));
+                            mainHandler.removeCallbacks(voicePulseStop);
+                            mainHandler.postDelayed(voicePulseStop, Math.max(500, durationMs));
+                            action = name + "约50cm（" + useSpeed + "%）";
+                        }
+                    } else if (startMotion(cmd, true)) {
+                        // 转向等其它语音动作仍由 housekeeping 续发，直到说“停车/自动”或切页/断连。
+                        action = name;
+                    }
                 }
             }
         }
@@ -2687,7 +2807,8 @@ public class MainActivity extends Activity {
                 + "V0~V100  百分比调速（APP 手动页滑杆 0~100%）；只改手动速度系数，不进入手动、不单独驱动电机。\n"
                 + "         固件在数值稳定 150 ms 后掉电保存到内部 Flash，重启恢复；周期帧 vset 回传当前保存值，APP 自动同步滑杆。\n"
                 + "A  明确交回自动模式\n"
-                + "T0 / T1 / T2  自动范围：仅避障 / 仅循迹 / 循迹+避障\n"
+                + "T1 / T2  自动范围：仅循迹 / 循迹+避障（T0 仅避障已移除）\n"
+                + "自动模式速度固定为修改滑块前的原循迹速度；手动速度仍用 V0~V100 独立控制\n"
                 + "G / G0  待机时软件启动 → 按当前范围自动运行（等同按 PA15）\n"
                 + "G1  待机时软件启动 → 手动待命且已刹停，推杆前不自动行驶\n"
                 + "H  软件停止程序 → 刹车并退出运行循环回到待机 I（等同运行中再按一次 PA15）\n"
@@ -2699,7 +2820,7 @@ public class MainActivity extends Activity {
                 + "1. 底部「启动」是 PA15 的软件切换：待机按下启动（启动中…→已启动），运行中再按一次发 H 停止程序回到待机；也可点自动范围/切模式自动启动。待机接受 G/G1/H/P/D/T/V/A/O0/O1/K1/K0，其他动作回 ERR。\n"
                 + "2. 手动模式 2 秒没有新的 F/B/L/R/X/Y/S 命令 → 固件自动刹停并保持 M，不会自行恢复到自动。\n"
                 + "3. 本 APP 按住摇杆或语音锁存时每 100 ms 续发当前动作，松手立即发 S（并补一条冗余 S）；切页/断开前也先发 S。\n"
-                + "   固件 v1.9 手动行驶时跳过阻塞测距并一次排空命令队列，按下/松手响应明显更快；松手后仍可能有少量机械滑行。\n"
+                + "   固件 v2.0 自动模式增加速度滑块控制，语音前后退改为默认40%且约50cm后自动停；自动模式红色停车保持自动页面。\n"
                 + "   手动速度（V 设置）独立于自动/循迹固定速度：把 APP 调到 70% 不会改变循迹的 50% 速度。\n"
                 + "4. 1.5 秒无周期帧视为遥测超时：停止续发、尝试发 S 并锁定控制，恢复后自动解封。\n\n"
                 + "上行：每 200 ms 一行 JSON（mode / cmd / spd / dist / oL / oR / ang / dir / light / adc / auto）；"

@@ -78,6 +78,12 @@ static DetourMonitor_t g_detour_monitor;     // T1：超声逼近监测（不阻
 #define SIDE_AVOID_OUTER_DUTY   48U
 #define SIDE_AVOID_INNER_DUTY   20U
 
+/* 自动速度滑块已移除：恢复修改前的固定循迹速度，base 即原 AVOID_SPEED*g_speed_scale*TRACK_SPEED_SCALE 计算值。 */
+static uint8_t Auto_ScaleSpeed(uint8_t base)
+{
+	return base;
+}
+
 // Check_Stop_Key()停车
 static void Check_Stop_Key(void)
 {
@@ -354,6 +360,12 @@ void Robot_Avoidance(void)
 		return;
 	}
 
+	if (BT_GetAutoSpeed() == 0U)
+	{
+		makerobo_brake(0);
+		Telemetry_SetMotion('S', 0);
+		return;
+	}
 	if (Robot_SideAvoid_Step()) return;
 
 	/* 两侧均无障碍，才允许正常前进/循迹。 */
@@ -364,24 +376,21 @@ void Robot_Avoidance(void)
 		return;
 	}
 	{
-		uint8_t spd = (uint8_t)((AVOID_SPEED * g_speed_scale) / 100);
-		if (spd < 20) spd = 20;
-
 #if TRACK_ENABLE
-		if (BT_GetAutoScope() == 0)
+		uint8_t t_spd = (uint8_t)((AVOID_SPEED * g_speed_scale * TRACK_SPEED_SCALE) / 10000);
+		if (t_spd < 20) t_spd = 20;
 		{
-			makerobo_run(spd, 0);
-			Telemetry_SetMotion('F', spd);
-		}
-		else
-		{
-			uint8_t t_spd = (uint8_t)((AVOID_SPEED * g_speed_scale * TRACK_SPEED_SCALE) / 10000);
-			if (t_spd < 20) t_spd = 20;
-			Robot_LineTrack(t_spd);
+			uint8_t duty = Auto_ScaleSpeed(t_spd);
+			if (duty == 0U) { makerobo_brake(0); Telemetry_SetMotion('S', 0); return; }
+			Robot_LineTrack(duty);   /* T1/T2 共用：自动速度滑块控制循迹速度 */
 		}
 #else
-		makerobo_run(spd, 0);
-		Telemetry_SetMotion('F', spd);
+		{
+			uint8_t duty = Auto_ScaleSpeed((uint8_t)((AVOID_SPEED * g_speed_scale) / 100));
+			if (duty == 0U) { makerobo_brake(0); Telemetry_SetMotion('S', 0); return; }
+			makerobo_run(duty, 0);
+			Telemetry_SetMotion('F', duty);
+		}
 #endif
 	}
 }
@@ -572,7 +581,12 @@ int main(void)
 				if (!manual)
 				{
 					float range_cm = ultrasonic_tracking_once();
-					if (BT_GetAutoScope() == 1)
+					if (BT_GetAutoSpeed() == 0U)
+					{
+						Beep_Off();
+						DetourMonitor_Reset(&g_detour_monitor);
+					}
+					else if (BT_GetAutoScope() == 1)
 					{
 						/* ---- T1仅循迹：前方障碍走绕行，不快速后退 ---- */
 						DetourObservation_t ob = DetourMonitor_Update(
@@ -622,16 +636,18 @@ int main(void)
 #if TRACK_ENABLE
 				if (BT_GetAutoScope() == 1)
 				{
-					if (g_speed_scale == 0)    // T1 的正前方近距停车保护仍必须生效
+					uint8_t t1_spd = (uint8_t)((AVOID_SPEED * g_speed_scale * TRACK_SPEED_SCALE) / 10000);
+					uint8_t t1_duty;
+					if (t1_spd < 20) t1_spd = 20;
+					t1_duty = Auto_ScaleSpeed(t1_spd);
+					if (g_speed_scale == 0 || t1_duty == 0U)    // 近距急停或自动速度0%均停车
 					{
 						makerobo_brake(0);
 						Telemetry_SetMotion('S', 0);
 					}
 					else if (!Robot_SideAvoid_Step())  // 左右45°红外小角度减速避让
 					{
-						uint8_t t1_spd = (uint8_t)((AVOID_SPEED * g_speed_scale * TRACK_SPEED_SCALE) / 10000);
-						if (t1_spd < 20) t1_spd = 20;
-						Robot_LineTrack(t1_spd);   // 两侧无遮挡时循迹
+						Robot_LineTrack(t1_duty);   // 两侧无遮挡时循迹（叠加自动速度系数）
 					}
 				}
 				else

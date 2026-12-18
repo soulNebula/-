@@ -15,12 +15,17 @@
 #define VOICE_SPEED_MIN             20
 #define VOICE_SPEED_MAX            100
 #define VOICE_SPEED_STEP            10
+#define VOICE_SPEED_DEFAULT         40      /* 语音动作默认40%，比原来的100%明显更慢、减少打滑 */
+#define VOICE_MOVE_DISTANCE_CM      50      /* 语音“前进/后退”只走约50cm后自动停 */
+#define VOICE_FULL_SPEED_CM_S       40      /* 标定：100%档约40cm/s；40%档约3.1秒走50cm */
 
 /* ======================= 内部状态 ======================= */
 static uint8_t  s_allow_motion;   /* 1 = 处于运行状态，动作命令才生效 */
 static uint8_t  s_manual;         /* 1 = 语音手动模式锁存 */
 static uint32_t s_last_cmd_ms;
-static uint8_t  s_speed = 100;
+static uint8_t  s_speed = VOICE_SPEED_DEFAULT;
+static uint8_t  s_timed_move;      /* 1=前进限距中，2=后退限距中；到时间自动刹车并释放手动 */
+static uint32_t s_timed_stop_ms;
 static float    s_dist = -1.0f;
 static uint32_t s_last_obst_ms;
 
@@ -64,18 +69,28 @@ static void reapply_action(void)
     }
 }
 
-static void on_forward(void)  { s_cur_act = 1; makerobo_run(s_speed, 0);        Telemetry_SetMotion('F', s_speed); manual_refresh(); }
-static void on_back(void)     { s_cur_act = 2; makerobo_back(s_speed, 0);       Telemetry_SetMotion('B', s_speed); manual_refresh(); }
-static void on_left(void)     { s_cur_act = 3; makerobo_Left(s_speed, 0);       Telemetry_SetMotion('L', s_speed); manual_refresh(); }
-static void on_right(void)    { s_cur_act = 4; makerobo_Right(s_speed, 0);      Telemetry_SetMotion('R', s_speed); manual_refresh(); }
-static void on_spin_l(void)   { s_cur_act = 5; makerobo_Spin_Left(s_speed, 0);  Telemetry_SetMotion('X', s_speed); manual_refresh(); }
-static void on_spin_r(void)   { s_cur_act = 6; makerobo_Spin_Right(s_speed, 0); Telemetry_SetMotion('Y', s_speed); manual_refresh(); }
+static void start_timed_move(uint8_t act)
+{
+    uint32_t duration_ms = (VOICE_MOVE_DISTANCE_CM * 1000UL * 100UL) /
+                           ((uint32_t)VOICE_FULL_SPEED_CM_S * (uint32_t)s_speed);
+    if (duration_ms < 500UL) duration_ms = 500UL;
+    s_timed_move = act;
+    s_timed_stop_ms = Usart3_Millis() + duration_ms;
+}
+
+static void on_forward(void)  { s_cur_act = 1; start_timed_move(1); makerobo_run(s_speed, 0);        Telemetry_SetMotion('F', s_speed); manual_refresh(); }
+static void on_back(void)     { s_cur_act = 2; start_timed_move(2); makerobo_back(s_speed, 0);       Telemetry_SetMotion('B', s_speed); manual_refresh(); }
+static void on_left(void)     { s_timed_move = 0; s_cur_act = 3; makerobo_Left(s_speed, 0);       Telemetry_SetMotion('L', s_speed); manual_refresh(); }
+static void on_right(void)    { s_timed_move = 0; s_cur_act = 4; makerobo_Right(s_speed, 0);      Telemetry_SetMotion('R', s_speed); manual_refresh(); }
+static void on_spin_l(void)   { s_timed_move = 0; s_cur_act = 5; makerobo_Spin_Left(s_speed, 0);  Telemetry_SetMotion('X', s_speed); manual_refresh(); }
+static void on_spin_r(void)   { s_timed_move = 0; s_cur_act = 6; makerobo_Spin_Right(s_speed, 0); Telemetry_SetMotion('Y', s_speed); manual_refresh(); }
 
 static void on_stop(void)
 {
     makerobo_brake(0);
     Telemetry_SetMotion('S', 0);
     s_cur_act = 0;
+    s_timed_move = 0;
     s_manual = 1;                 /* 停车后保持手动，避免自动避障又把车开走 */
     s_last_cmd_ms = Usart3_Millis();
     Voice_Say("SAY_OK");
@@ -216,7 +231,8 @@ void Voice_Init(void)
 {
     s_allow_motion = 0;
     s_manual = 0;
-    s_speed = 100;
+    s_speed = VOICE_SPEED_DEFAULT;
+    s_timed_move = 0;
     s_dist = -1.0f;
     s_last_obst_ms = 0;
 
@@ -256,6 +272,18 @@ void Voice_Poll(uint8_t allow_motion)
         }
     }
 
+    /* 语音前进/后退限距：走约50cm后自动刹车并交回自动模式，绝不持续跑。 */
+    if (s_timed_move && (s_cur_act == 1 || s_cur_act == 2) &&
+        (int32_t)(Usart3_Millis() - s_timed_stop_ms) >= 0)
+    {
+        makerobo_brake(0);
+        Telemetry_SetMotion('S', 0);
+        s_cur_act = 0;
+        s_timed_move = 0;
+        s_manual = 1;                 /* 限距停车后保持手动锁存，停稳不立刻自动续跑 */
+        s_last_cmd_ms = Usart3_Millis();
+    }
+
     /* 手动锁存超时 -> 回自动避障 */
     if (s_manual && (uint32_t)(Usart3_Millis() - s_last_cmd_ms) > VOICE_MANUAL_TIMEOUT_MS)
     {
@@ -273,6 +301,7 @@ void Voice_Reset(void)
     s_manual = 0;
     s_allow_motion = 0;
     s_cur_act = 0;
+    s_timed_move = 0;
 }
 
 void Voice_SetDistance(float cm)
