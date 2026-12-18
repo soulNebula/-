@@ -83,7 +83,7 @@ public class MainActivity extends Activity {
     /** 手动速度百分比：0~100，默认 60%；语音加减速每次 10%。 */
     private static final int SPEED_DEFAULT = 40;
     private static final int SPEED_STEP = 10;
-    private static final int VOICE_MOVE_SPEED = 40;
+    private static final int VOICE_MOVE_SPEED = 60;
     private static final float VOICE_FULL_SPEED_CM_S = 40f;
     private static final float VOICE_MOVE_DISTANCE_CM = 50f;
 
@@ -2617,9 +2617,8 @@ public class MainActivity extends Activity {
                         resetLocalInput(true);
                     }
                     if (cmd == 'F' || cmd == 'B') {
-                        // 手机语音前后退：临时限速40%，只走约50cm后自动停，随后恢复手动速度。
-                        int useSpeed = Math.min(clampSpeed(speed), VOICE_MOVE_SPEED);
-                        if (useSpeed < 20) useSpeed = 20;
+                        // 手机语音前后退：语音默认60%，只走约50cm后自动停，随后恢复手动速度。
+                        int useSpeed = VOICE_MOVE_SPEED;
                         sendCommand("V" + useSpeed, true);
                         if (startMotion(cmd, true, useSpeed)) {
                             voicePulseActive = true;

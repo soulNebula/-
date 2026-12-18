@@ -15,9 +15,9 @@
 #define VOICE_SPEED_MIN             20
 #define VOICE_SPEED_MAX            100
 #define VOICE_SPEED_STEP            10
-#define VOICE_SPEED_DEFAULT         40      /* 语音动作默认40%，比原来的100%明显更慢、减少打滑 */
+#define VOICE_SPEED_DEFAULT         60      /* 语音动作默认60%，降低打滑 */
 #define VOICE_MOVE_DISTANCE_CM      50      /* 语音“前进/后退”只走约50cm后自动停 */
-#define VOICE_FULL_SPEED_CM_S       40      /* 标定：100%档约40cm/s；40%档约3.1秒走50cm */
+#define VOICE_FULL_SPEED_CM_S       40      /* 标定：100%档约40cm/s；60%档约2.08秒走50cm */
 
 /* ======================= 内部状态 ======================= */
 static uint8_t  s_allow_motion;   /* 1 = 处于运行状态，动作命令才生效 */

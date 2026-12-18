@@ -1,4 +1,6 @@
-# 小车遥控（CarRemote-App）v4.3
+# 小车遥控（CarRemote-App）v4.4
+
+v4.4（配套固件 v2.5）：语音默认速度与自动模式默认速度统一为60%。固件 `VOICE_SPEED_DEFAULT=60`（硬件语音前后退约50cm按60%计算约2.08秒）；`TRACK_SPEED_SCALE=60`（自动T1/T2正常循迹固定60%基准）。手机语音前后退也默认60%、约50cm后停。手动按键默认40%保持不变。
 
 v4.3（配套固件 v2.4）：删除自动模式速度滑块及 APP 的 W 调速、aset 同步代码。固件移除 W 命令，Auto_ScaleSpeed 直接返回原基准值，Motor 最低占空比恢复40%，T1/T2 自动循迹恢复修改滑块之前的固定速度（正常距离50%基准）。手动速度V、手动方向按键、语音限距、测距显示等保持不变。
 
@@ -23,7 +25,7 @@ v3.7 将原「轨迹建图」和「OCC 占用」两个底部入口合并为同�
 | 项目 | 值 |
 | --- | --- |
 | 包名 / 应用名 | `com.zy10a.carremote` / 小车遥控 |
-| 版本 | versionCode 25 / versionName 4.3（可直接升级安装客户版或上一版 debug 包） |
+| 版本 | versionCode 26 / versionName 4.4（可直接升级安装客户版或上一版 debug 包） |
 | 语言 / 构建 | Java 17、Gradle 8.9 wrapper、Android Gradle Plugin 8.7.3 |
 | SDK | minSdk 24 / compileSdk & targetSdk 35 |
 | 依赖 | 仅 Android 系统框架与 `org.json`，无 AndroidX / 第三方库 / 网络权限 |

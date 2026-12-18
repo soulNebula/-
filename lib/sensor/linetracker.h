@@ -24,7 +24,7 @@
 #endif
 
 #ifndef TRACK_SPEED_SCALE
-#define TRACK_SPEED_SCALE          50
+#define TRACK_SPEED_SCALE          60
 #endif
 
 /* 单侧压线：外侧 spd + turn，内侧 spd - turn，保持两轮前进。 */

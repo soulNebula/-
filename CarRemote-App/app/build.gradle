@@ -10,8 +10,8 @@ android {
         applicationId 'com.zy10a.carremote'
         minSdk 24
         targetSdk 35
-        versionCode 25
-        versionName '4.3'
+        versionCode 26
+        versionName '4.4'
     }
 
     buildTypes {
