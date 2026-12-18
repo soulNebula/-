@@ -35,6 +35,15 @@ import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -43,6 +52,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 /**
  * 蓝白简洁版 UI（客户改版）：自动模式 / 手动遥控 / 运行数据 / 设置。
@@ -52,7 +62,7 @@ import java.util.Map;
  * <ul>
  *   <li>待机可用底部「启动」/切换模式自动范围软件启动（G/G1，等同按 PA15）；mode=I/S 时动作命令仍拒收，APP 同步锁定摇杆/语音动作。</li>
  *   <li>Vnn 只调速不接管。APP 每次从静止起步先发 V档位 再发方向；换档时重发当前动作。</li>
- *   <li>按住摇杆 / 语音锁存期间，由 APP 每 500 ms 续发当前动作；松手立即 S。P 不续期固件失联计时。</li>
+ *   <li>按住摇杆 / 语音锁存期间，由 APP 每 100 ms 续发当前动作；松手立即发 S 并冗余一条 S。P 不续期固件失联计时。</li>
  *   <li>固件 2 秒无新动作自动刹停并保持 M；APP 切到数据/设置或退出前先发 S。</li>
  *   <li>1.5 秒没有周期遥测：停止续发、尝试发 S、锁定控制，恢复周期帧后自动解封。</li>
  * </ul>
@@ -64,20 +74,31 @@ public class MainActivity extends Activity {
 
     private static final int PAGE_REMOTE = 0;
     private static final int PAGE_DATA = 1;
+    private static final int PAGE_MAP = 2;
+    private static final int PAGE_OCC = 3;
     private static final int MODE_AUTO = 0;
     private static final int MODE_MANUAL = 1;
 
-    /** 客户改版速度档位：慢 / 快。 */
-    private static final int SPEED_SLOW = 60;
-    private static final int SPEED_FAST = 100;
+    /** 手动速度百分比：0~100，默认 60%；语音加减速每次 10%。 */
+    private static final int SPEED_DEFAULT = 60;
+    private static final int SPEED_STEP = 10;
 
     private static final int MAX_RAW_ASCII = 22;
-    private static final long HOUSEKEEPING_MS = 500;
+    /** 低频看门狗+动作续发节拍：从 500ms 降到 100ms，即使首帧偶发丢失也能在 0.1s 内补发方向。 */
+    private static final long HOUSEKEEPING_MS = 100;
     private static final long TELEMETRY_TIMEOUT_MS = 1500;
     private static final long PING_INTERVAL_MS = 2000;
     private static final long AUTO_MODE_GRACE_MS = 1000;
     private static final long START_CONFIRM_TIMEOUT_MS = 1800;
+    private static final long STOP_CONFIRM_TIMEOUT_MS = 1200;
     private static final String MANUAL_HINT_DEFAULT = "推摇杆或点「语音」说话才动 · 松手停车";
+    private static final Pattern TRACK_DEBUG_LINE = Pattern.compile("^L:[01],R:[01]$");
+    private static final int DEBUG_LOG_MAX_CHARS = 4000;
+    /** 建图航位推算：无编码器/陀螺仪，按固件估算速度/转角积分，只保证轨迹形状近似。 */
+    private static final float MAP_CM_PER_SEC_AT_100 = 38.0f;
+    private static final float MAP_PIVOT_DEG_PER_MS = 0.09f;
+    private static final float MAP_SPIN_DEG_PER_MS = 0.18f;
+    private static final int MAP_HISTORY_LIMIT = 10;
 
     private static final int COLOR_RED = 0xFFEF4444;
     private static final int COLOR_GREEN = 0xFF10B981;
@@ -92,10 +113,11 @@ public class MainActivity extends Activity {
     private TextView tvDevName, tvDevState, tvAutoState, tvAutoPill, tvAutoSub, tvAutoDist,
             tvAutoAction, tvAutoObstacle, tvAutoAngle, tvAutoHint, tvSafePill, tvDist,
             tvObstacle, tvLight, tvAdc, tvJoyState, tvManualHint;
-    private TextView speedSlow, speedFast;
+    private SeekBar seekSpeed;
+    private TextView tvSpeedPercent;
     private View connDot, btnConnect, btnSettings, segAuto, segManual, autoScroll, manualBody,
             optT2, optT1, optT0, radioT2, radioT1, radioT0, btnStart, btnStop, btnVoice, btnMeasure,
-            tabRemote, tabData;
+            btnLight, tabRemote, tabData;
     private ImageView imgTabRemote, imgTabData;
     private TextView tvTabRemote, tvTabData;
     private DistanceScaleView distanceScale;
@@ -106,6 +128,15 @@ public class MainActivity extends Activity {
             tvDataAngle, tvDataAdc, tvDataLight, tvDataAuto, tvDataTime, tvFrame,
             tvEventEmpty, tvBannerText;
     private View pageRemote, pageData, pageSettings, btnPause, dataBanner, btnBackToRemote;
+    private View pageMap, btnMapping, btnMapHistory;
+    private TrackMapView mapView;
+    private TextView tvMapMeta;
+    private View tabMap;
+    private ImageView imgTabMap;
+    private TextView tvTabMap;
+    private View pageOcc;
+    private TextView tvOccMeta, btnOccStart, btnOccMode, btnOccSave, btnOccAlign, btnOccRotL, btnOccRotR, btnOccHistory;
+    private OccMapView occView;
     private DistanceChartView chart;
     private LinearLayout eventList;
 
@@ -114,6 +145,7 @@ public class MainActivity extends Activity {
     private TextView tvSetDevName, tvSetDevState, tvSensValue;
     private SeekBar seekSens;
     private Switch swKeepOn, swHaptics;
+    private Switch swDebug;
     private View setDot;
 
     // 支撑层
@@ -125,7 +157,10 @@ public class MainActivity extends Activity {
     private int page = PAGE_REMOTE;
     private int uiMode = MODE_AUTO;
     private int scope = 2;
-    private int speed = SPEED_SLOW;
+    private int speed = SPEED_DEFAULT;
+    private long lastSpeedTxMs = 0L;
+    private boolean speedDragging = false;
+    private long speedEditUntilMs = 0L;
     private float deadzone = 0.28f;
     private boolean chartPaused = false;
     private boolean scanning = false;
@@ -142,19 +177,59 @@ public class MainActivity extends Activity {
     private long lastTelemetryMs = 0L;
     private long lastPingMs = 0L;
     private long lastDriveSendMs = 0L;
+    private boolean lightOn = false;
+    /** 循迹调试模式：固件停发普通 JSON，每 50 ms 发 L:n,R:n；串口监视器只显示该数据流。 */
+    private boolean debugMode = false;
+    private boolean syncingDebug = false;
+    private long debugEnableAt = 0L;
+    private long debugAckIgnoreUntil = 0L;
+    private long lastDebugRxMs = 0L;
 
     /** APP 认为固件正在执行、需要续发的动作；松手/停止/切页后必须回到 S。 */
     private char currentMotion = 'S';
     private long lastRejectToastMs = 0L;
     private long lastInactiveWarnMs = 0L;
     private long hintTempUntil = 0L;
+    private String lastSentCommand = "";
     private long startPendingSince = 0L;
+    private long stopPendingSince = 0L;
     /** G/G1 发出后长时间仍收到待机或直接收到 ERR：提示检查固件版本/烧录。 */
     private boolean startUnconfirmed = false;
     private Runnable hintResetRunnable;
 
     private final List<EventItem> events = new ArrayList<>();
     private final StringBuilder terminal = new StringBuilder();
+    private final StringBuilder debugTerminal = new StringBuilder();
+    // ---------------- 二维轨迹建图 ----------------
+    private final List<TrackMapView.Pt> activeMapPoints = new ArrayList<>();
+    private final List<SavedMap> savedMaps = new ArrayList<>();
+    private boolean mappingActive = false;
+    private boolean mappingStarted = false;
+    private long mappingLastMs = 0L;
+    private float mapPoseX = 0f, mapPoseY = 0f, mapHeadingDeg = 0f, mapDistanceCm = 0f;
+    // ---------------- 手机端 OCC 2.5D ----------------
+    private boolean occActive = false;
+    private boolean occResumeArmed = false;
+    private long occEnableAt = 0L, occAckIgnoreUntil = 0L;
+    private static final int OCC_ROTATE_SPEED = 40;
+    /** 实测：V40+Y 约30°/s（旧模型估算72°/s导致只转约150°就误判360°）。100%档标定0.075°/ms，40%档0.03°/ms，360°约12秒。 */
+    private static final float OCC_SPIN_DEG_PER_MS = 0.075f;
+    /** 0空闲 1等待G1进入运行 2原地旋转扫描轮廓 3轮廓完成等待继续T1 4T1行驶建图 */
+    private int occPhase = 0;
+    private long occPrevFrameMs = -1L;
+    private float occSweepDeg = 0f;
+    private final Runnable occBeginSpin = new Runnable() {
+        @Override public void run() {
+            if (occPhase != 1 || !occActive) return;
+            sendCommand("V" + OCC_ROTATE_SPEED, true);
+            if (!sendCommand("Y", true)) { finishOccMapping(true); return; }
+            occView.setContourHull(true);
+            occPhase = 2; occSweepDeg = 0f; occPrevFrameMs = -1L;
+            tvOccMeta.setText("0° / 360° · 原地旋转扫描轮廓中（实测标定约30°/s，一圈约12秒）…");
+            btnOccStart.setText("停止扫描并保存");
+        }
+    };
+    private final List<JSONObject> occSaved = new ArrayList<>();
     private TextView dlgTerminalView;
     private ScrollView dlgTerminalScroll;
     private final SimpleDateFormat clock = new SimpleDateFormat("HH:mm:ss", Locale.US);
@@ -174,17 +249,31 @@ public class MainActivity extends Activity {
                     lastFwMode = "";
                     startPendingSince = 0L;
                     startUnconfirmed = false;
+                    stopPendingSince = 0L;
                     resetLocalInput(true);
                     refreshConnUi();
                     updateManualHint();
                     appendTerminal("[LINK] 蓝牙串口已连接");
                     addEvent(nowClock(), "链路已连接", COLOR_GREEN);
                     startHousekeeping();
+                    // 若上次调试模式/进程异常退出时没来得及发 K0，新连接先恢复固件普通遥测。
+                    if (prefs.getBoolean("track_debug_dirty", false)) {
+                        if (sendCommand("K0", false)) {
+                            prefs.edit().putBoolean("track_debug_dirty", false).apply();
+                        }
+                    }
                     // 握手只同步自动范围；T 不进入手动，待机也允许。
                     sendCommand("T" + scope, true);
                     break;
                 case BluetoothService.MSG_DISCONNECTED: {
                     boolean hadLink = connected || connecting;
+                    if (mappingActive) finishMapping(false);
+                    if (occActive) finishOccMapping(false);
+                    if (debugMode) {
+                        debugMode = false;
+                        setDebugSwitchSilently(false);
+                        debugTerminal.setLength(0);
+                    }
                     connecting = false;
                     connected = false;
                     telemetryStale = false;
@@ -193,6 +282,7 @@ public class MainActivity extends Activity {
                     lastFwMode = "";
                     startPendingSince = 0L;
                     startUnconfirmed = false;
+                    stopPendingSince = 0L;
                     stopHousekeeping();
                     resetLocalInput(true);
                     if (hadLink) {
@@ -221,7 +311,7 @@ public class MainActivity extends Activity {
     };
 
     /**
-     * 500 ms 节拍：续发按住中的动作、低频 P 探测、遥测看门狗。
+     * 100 ms 节拍：续发按住中的动作、低频 P 探测、遥测看门狗。
      * 只有遥控页可见（且设置覆盖层未打开）才允许续发动作。
      */
     private final Runnable housekeeping = new Runnable() {
@@ -251,13 +341,23 @@ public class MainActivity extends Activity {
                     }
                 }
 
-                if (!telemetryStale && lastTelemetryMs > 0L
+                if (!debugMode && !occActive && !telemetryStale && lastTelemetryMs > 0L
                         && now - lastTelemetryMs > TELEMETRY_TIMEOUT_MS) {
                     handleTelemetryTimeout();
                 }
                 if (startPendingSince > 0L && !carRunning
                         && now - startPendingSince > START_CONFIRM_TIMEOUT_MS) {
                     handleStartNotConfirmed("小车仍在上报待机（未进入 A/M），G/G1 未被旧固件执行");
+                }
+                if (stopPendingSince > 0L
+                        && now - stopPendingSince > STOP_CONFIRM_TIMEOUT_MS) {
+                    stopPendingSince = 0L;
+                    String msg = "停止未生效：小车仍在运行。请确认已烧录支持 H 的最新固件；可先点红色「停车」S 或按 PA15。";
+                    appendTerminal("[WARN] " + msg);
+                    addEvent(nowClock(), "停止未生效 · 请检查固件版本", COLOR_RED);
+                    toast(msg);
+                    updateStartButton();
+                    updateManualHint();
                 }
             }
             mainHandler.postDelayed(this, HOUSEKEEPING_MS);
@@ -296,6 +396,9 @@ public class MainActivity extends Activity {
         applyModeUiVisual(MODE_AUTO);
         setScope(scope, false);
         resetLiveData();
+        loadSavedMaps();
+        loadOccMaps();
+        updateMapIdleUi();
         refreshConnUi();
         appendTerminal("[INFO] 固件串口 9600 8N1；先在系统蓝牙配对 JDY-31 / HC-05，再点连接。" +
                 " 连接后可点底部「启动」，切换模式/自动范围也会自动启动，也可按车上 PA15。");
@@ -361,8 +464,8 @@ public class MainActivity extends Activity {
         tvAdc = findViewById(R.id.tvAdc);
         tvJoyState = findViewById(R.id.tvJoyState);
         tvManualHint = findViewById(R.id.tvManualHint);
-        speedSlow = findViewById(R.id.speedSlow);
-        speedFast = findViewById(R.id.speedFast);
+        seekSpeed = findViewById(R.id.seekSpeed);
+        tvSpeedPercent = findViewById(R.id.tvSpeedPercent);
 
         connDot = findViewById(R.id.connDot);
         btnConnect = findViewById(R.id.btnConnect);
@@ -381,9 +484,28 @@ public class MainActivity extends Activity {
         btnStop = findViewById(R.id.btnStop);
         btnVoice = findViewById(R.id.btnVoice);
         btnMeasure = findViewById(R.id.btnMeasure);
+        btnLight = findViewById(R.id.btnLight);
         pageRemote = findViewById(R.id.pageRemote);
         pageData = findViewById(R.id.pageData);
+        pageMap = findViewById(R.id.pageMap);
         pageSettings = findViewById(R.id.pageSettings);
+        btnMapping = findViewById(R.id.btnMapping);
+        btnMapHistory = findViewById(R.id.btnMapHistory);
+        mapView = findViewById(R.id.mapView);
+        tvMapMeta = findViewById(R.id.tvMapMeta);
+        tabMap = findViewById(R.id.tabMap);
+        imgTabMap = findViewById(R.id.imgTabMap);
+        tvTabMap = findViewById(R.id.tvTabMap);
+        pageOcc = findViewById(R.id.pageOcc);
+        tvOccMeta = findViewById(R.id.tvOccMeta);
+        btnOccStart = findViewById(R.id.btnOccStart);
+        btnOccMode = findViewById(R.id.btnOccMode);
+        btnOccSave = findViewById(R.id.btnOccSave);
+        btnOccAlign = findViewById(R.id.btnOccAlign);
+        btnOccRotL = findViewById(R.id.btnOccRotL);
+        btnOccRotR = findViewById(R.id.btnOccRotR);
+        btnOccHistory = findViewById(R.id.btnOccHistory);
+        occView = findViewById(R.id.occView);
 
         tabRemote = findViewById(R.id.tabRemote);
         tabData = findViewById(R.id.tabData);
@@ -427,6 +549,7 @@ public class MainActivity extends Activity {
         seekSens = findViewById(R.id.seekSens);
         swKeepOn = findViewById(R.id.swKeepOn);
         swHaptics = findViewById(R.id.swHaptics);
+        swDebug = findViewById(R.id.swDebug);
         setDot = findViewById(R.id.setDot);
     }
 
@@ -434,8 +557,8 @@ public class MainActivity extends Activity {
         scope = prefs.contains("auto_scope") ? prefs.getInt("auto_scope", 2)
                 : prefs.getInt("auto_scope_index", 2);
         if (scope < 0 || scope > 2) scope = 2;
-        int savedSpeed = prefs.getInt("speed", SPEED_SLOW);
-        speed = savedSpeed >= 80 ? SPEED_FAST : SPEED_SLOW;
+        speed = clampSpeed(prefs.getInt("speed", SPEED_DEFAULT));
+        seekSpeed.setProgress(speed);
         int sens = Math.max(0, Math.min(100, prefs.getInt("sens", 55)));
         seekSens.setProgress(sens);
         applySensitivity(sens);
@@ -494,8 +617,33 @@ public class MainActivity extends Activity {
         });
 
         tabRemote.setOnClickListener(v -> setPage(PAGE_REMOTE));
+        // 底部只有一个“地图功能”入口；重复点当前地图页不打断正在进行的建图/手动驾驶。
+        tabMap.setOnClickListener(v -> {
+            if (page != PAGE_MAP && page != PAGE_OCC) setPage(PAGE_MAP);
+        });
+        findViewById(R.id.btnMapTrackSel).setOnClickListener(v -> { if (page != PAGE_MAP) setPage(PAGE_MAP); });
+        findViewById(R.id.btnMapOccSel).setOnClickListener(v -> { if (page != PAGE_OCC) setPage(PAGE_OCC); });
+        findViewById(R.id.btnOccTrackSel).setOnClickListener(v -> { if (page != PAGE_MAP) setPage(PAGE_MAP); });
+        findViewById(R.id.btnOccOccSel).setOnClickListener(v -> { if (page != PAGE_OCC) setPage(PAGE_OCC); });
         tabData.setOnClickListener(v -> setPage(PAGE_DATA));
         btnBackToRemote.setOnClickListener(v -> setPage(PAGE_REMOTE));
+        btnMapping.setOnClickListener(v -> onMappingButton());
+        btnMapHistory.setOnClickListener(v -> showMapHistory());
+        occView.setAlignListener((x, y, h) -> tvOccMeta.setText(String.format(Locale.US,
+                "对齐起点：X=%.1f cm  Y=%.1f cm  朝向=%.0f° · 拖动小车+旋转后点开始", x, y, h)));
+        btnOccStart.setOnClickListener(v -> onOccStartButton());
+        btnOccMode.setOnClickListener(v -> {
+            occView.setRenderMode(1 - occView.getRenderMode());
+            btnOccMode.setText(occView.getRenderMode() == 1 ? "显示：2.5D" : "显示：热力");
+        });
+        btnOccSave.setOnClickListener(v -> {
+            if (occActive) finishOccMapping(true);
+            else saveCurrentOcc();
+        });
+        btnOccAlign.setOnClickListener(v -> toggleOccAlign());
+        btnOccRotL.setOnClickListener(v -> { if (occView.isAlignMode()) occView.rotateAlign(-15f); else toast("先点「对齐起点」"); });
+        btnOccRotR.setOnClickListener(v -> { if (occView.isAlignMode()) occView.rotateAlign(15f); else toast("先点「对齐起点」"); });
+        btnOccHistory.setOnClickListener(v -> showOccHistory());
         btnPause.setOnClickListener(v -> {
             chartPaused = !chartPaused;
             btnPause.setAlpha(chartPaused ? 0.45f : 1f);
@@ -517,13 +665,35 @@ public class MainActivity extends Activity {
         });
         swHaptics.setOnCheckedChangeListener((buttonView, isChecked) ->
                 prefs.edit().putBoolean("haptics", isChecked).apply());
+        swDebug.setOnCheckedChangeListener((buttonView, isChecked) -> {
+            if (syncingDebug) return;
+            setDebugModeFromUser(isChecked);
+        });
 
         rowTerminal.setOnClickListener(v -> showTerminalDialog());
         rowAt.setOnClickListener(v -> showModuleInfoDialog());
         rowProtocol.setOnClickListener(v -> showProtocolDialog());
 
-        speedSlow.setOnClickListener(v -> setSpeed(SPEED_SLOW, true));
-        speedFast.setOnClickListener(v -> setSpeed(SPEED_FAST, true));
+        btnLight.setOnClickListener(v -> toggleLight());
+
+        seekSpeed.setMax(100);
+        seekSpeed.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                if (!fromUser) return;
+                speedDragging = true;
+                speedEditUntilMs = System.currentTimeMillis() + 400L;
+                onUserSpeedChanged(progress, false);
+            }
+            @Override public void onStartTrackingTouch(SeekBar seekBar) {
+                speedDragging = true;
+                speedEditUntilMs = System.currentTimeMillis() + 400L;
+            }
+            @Override public void onStopTrackingTouch(SeekBar seekBar) {
+                speedDragging = false;
+                speedEditUntilMs = System.currentTimeMillis() + 500L;
+                onUserSpeedChanged(seekBar.getProgress(), true);
+            }
+        });
 
         stick.setOnStickListener(new DroneStickView.OnStickListener() {
             @Override
@@ -546,6 +716,7 @@ public class MainActivity extends Activity {
                 if (cmd == 'S') {
                     // 回到死区必须刹停；即使这一帧写失败也立即停止后续续发，不再续发旧动作。
                     sendCommand("S", true);
+                    sendStopRedundant();
                     currentMotion = 'S';
                     lastDriveSendMs = System.currentTimeMillis();
                     updateJoyState('S');
@@ -560,6 +731,7 @@ public class MainActivity extends Activity {
                 if (currentMotion != 'S') {
                     if (connected && bt.isConnected() && !telemetryStale) {
                         sendCommand("S", true);
+                        sendStopRedundant();
                         haptic();
                     }
                     currentMotion = 'S';
@@ -577,19 +749,26 @@ public class MainActivity extends Activity {
     }
 
     private void setPage(int p) {
-        if (p == PAGE_DATA && currentMotion != 'S') {
-            // 去数据页前先刹停，且不再续发；回到遥控页也不会自动恢复旧动作。
+        if ((p == PAGE_DATA || p == PAGE_MAP || p == PAGE_OCC) && currentMotion != 'S') {
+            // 去数据/建图页前先刹停手动动作，且不再续发；回到遥控页也不会自动恢复旧动作。
             if (connected && bt.isConnected() && !telemetryStale) sendCommand("S", true);
             resetLocalInput(true);
         }
         page = p;
         pageRemote.setVisibility(p == PAGE_REMOTE ? View.VISIBLE : View.GONE);
         pageData.setVisibility(p == PAGE_DATA ? View.VISIBLE : View.GONE);
+        pageMap.setVisibility(p == PAGE_MAP ? View.VISIBLE : View.GONE);
+        pageOcc.setVisibility(p == PAGE_OCC ? View.VISIBLE : View.GONE);
 
         boolean data = p == PAGE_DATA;
-        imgTabRemote.setColorFilter(getColor(data ? R.color.sub : R.color.blue));
+        boolean map = p == PAGE_MAP;
+        boolean occ = p == PAGE_OCC;
+        boolean mapDestination = map || occ;
+        imgTabRemote.setColorFilter(getColor(p == PAGE_REMOTE ? R.color.blue : R.color.sub));
+        imgTabMap.setColorFilter(getColor(mapDestination ? R.color.blue : R.color.sub));
         imgTabData.setColorFilter(getColor(data ? R.color.blue : R.color.sub));
-        tvTabRemote.setTextColor(getColor(data ? R.color.sub : R.color.blue));
+        tvTabRemote.setTextColor(getColor(p == PAGE_REMOTE ? R.color.blue : R.color.sub));
+        tvTabMap.setTextColor(getColor(mapDestination ? R.color.blue : R.color.sub));
         tvTabData.setTextColor(getColor(data ? R.color.blue : R.color.sub));
 
         if (data) {
@@ -597,8 +776,10 @@ public class MainActivity extends Activity {
             dataBanner.setVisibility(uiMode == MODE_MANUAL ? View.VISIBLE : View.GONE);
         } else {
             dataBanner.setVisibility(View.GONE);
-            updateManualHint();
+            if (p == PAGE_REMOTE) updateManualHint();
         }
+        if (map) mapView.invalidate();
+        if (occ) occView.invalidate();
     }
 
     /** 用户点顶部页签：待机时按目标模式自动启动；运行中自动=交回自动，手动=先 S 刹停接管。 */
@@ -648,18 +829,44 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** 底部「启动」：待机时等同按一次 PA15；自动页走 G 自动运行，手动页走 G1 手动待命。 */
+    /**
+     * 底部「启动」= 软件 PA15 切换：
+     * 待机时按下 → 启动（自动页 G 自动运行；手动页 G1 手动待命并刹停）；
+     * 已启动时再按一次 → 发 H，固件刹停并退出运行循环回到待机 I。
+     */
     private void startCarFromUi() {
         if (!connected || !bt.isConnected()) {
             toast("请先连接蓝牙串口");
             return;
         }
-        if (telemetryStale) {
-            toast("遥测超时，暂不允许启动；请检查小车供电和蓝牙模块");
+        if (stopPendingSince > 0L) {
+            toast("正在停止程序，请稍候…");
+            return;
+        }
+        if (occActive && carRunning && (occPhase == 4 || occPhase == 5)) {
+            finishOccMapping(true);
+            setPage(PAGE_OCC);
+            return;
+        }
+        if (startPendingSince > 0L) {
+            toast("正在启动，请稍候…");
             return;
         }
         if (carRunning) {
-            toast("小车已经启动（" + modeName(lastFwMode) + "）");
+            resetLocalInput(true);
+            if (sendCommand("H", true)) {
+                stopPendingSince = System.currentTimeMillis();
+                manualMode = false;
+                updateJoyState('S');
+                updateStartButton();
+                updateManualHint();
+                toast("已发送停止：刹车并退出运行，回到待机");
+                showManualHint("已发送停止 H：正在刹停并退出运行回待机…", 1800);
+            }
+            return;
+        }
+        if (telemetryStale) {
+            toast("遥测超时，暂不允许启动；请检查小车供电和蓝牙模块");
             return;
         }
         resetLocalInput(true);
@@ -669,7 +876,7 @@ public class MainActivity extends Activity {
                 toast("启动请求已发送：手动待命，推摇杆开始控制");
                 showManualHint("启动请求已发送：手动待命（M）· 推摇杆开始控制", 2200);
             }
-        } else if (sendCommand("T" + scope, true) && sendCommand("G", true)) {
+        } else if (sendCommand("G", true)) {
             markStartPending();
             toast("启动请求已发送：自动运行 · " + scopeName(scope));
         }
@@ -678,16 +885,21 @@ public class MainActivity extends Activity {
     private void markStartPending() {
         startPendingSince = System.currentTimeMillis();
         startUnconfirmed = false;
+        stopPendingSince = 0L;
+        updateStartButton();
     }
 
     private void handleStartNotConfirmed(String why) {
         startPendingSince = 0L;
         startUnconfirmed = true;
+        cancelPendingMapping();
+        if (occActive) finishOccMapping(false);
         String msg = "启动未生效：" + why + "。请确认已烧录支持 G/G1 的最新固件（不能只更新 APP），" +
                 "或先按一次车上 PA15 启动。";
         appendTerminal("[WARN] " + msg);
         addEvent(nowClock(), "启动未生效 · 请检查固件版本", COLOR_RED);
         toast(msg);
+        updateStartButton();
         updateManualHint();
     }
 
@@ -808,27 +1020,144 @@ public class MainActivity extends Activity {
     }
 
     private void applySpeedUi() {
-        int sel = speed >= 80 ? 1 : 0;
-        TextView[] opts = {speedSlow, speedFast};
-        for (int i = 0; i < opts.length; i++) {
-            boolean on = i == sel;
-            opts[i].setBackgroundResource(on ? R.drawable.bg_seg_selected : 0);
-            opts[i].setTextColor(getColor(on ? R.color.blue : R.color.muted));
+        speed = clampSpeed(speed);
+        if (tvSpeedPercent != null) tvSpeedPercent.setText(speed + "%");
+        if (seekSpeed != null && seekSpeed.getProgress() != speed) seekSpeed.setProgress(speed);
+    }
+
+    /** 拖动百分比滑杆：界面上立即显示百分比；蓝牙发送按 80 ms 节流，松手强制发最终值。 */
+    private void onUserSpeedChanged(int progress, boolean finished) {
+        speed = clampSpeed(progress);
+        if (tvSpeedPercent != null) tvSpeedPercent.setText(speed + "%");
+        prefs.edit().putInt("speed", speed).apply();
+        if (!connected || !bt.isConnected() || telemetryStale) return;
+        long now = System.currentTimeMillis();
+        if (!finished && now - lastSpeedTxMs < 80) return;
+        lastSpeedTxMs = now;
+        transmitSpeed(finished);
+    }
+
+    /** 固件 Vnn 只改速度系数；若正在手动行驶，立即重发当前动作让新占空比生效。 */
+    private void transmitSpeed(boolean log) {
+        if (!connected || !bt.isConnected() || telemetryStale) return;
+        if (sendCommand("V" + speed, log)) {
+            if (currentMotion != 'S' && isRemoteActive()) {
+                sendCommand(String.valueOf(currentMotion), log);
+            }
         }
     }
 
-    /** 慢=60% / 快=100%。固件只认速度系数；正在执行动作时重发当前动作使新速度立即生效。 */
+    /** 语音加减速/恢复设置使用：直接设定 0~100 的百分比并同步滑杆显示。 */
     private void setSpeed(int v, boolean send) {
-        speed = v >= 80 ? SPEED_FAST : SPEED_SLOW;
+        speed = clampSpeed(v);
+        speedDragging = false;
+        speedEditUntilMs = System.currentTimeMillis() + 500L;
         prefs.edit().putInt("speed", speed).apply();
         applySpeedUi();
-        if (send && connected && bt.isConnected() && !telemetryStale) {
-            if (sendCommand("V" + speed, true)) {
-                if (currentMotion != 'S' && isRemoteActive()) {
-                    sendCommand(String.valueOf(currentMotion), true);
-                }
-            }
+        if (send) transmitSpeed(true);
+    }
+
+    /** 手机开关车灯：O1 开 / O0 关。固件会关闭光敏自动灯光并手动覆盖；待机/运行均可用。 */
+    private void toggleLight() {
+        if (!connected || !bt.isConnected()) {
+            toast("请先连接蓝牙串口");
+            return;
         }
+        if (telemetryStale) {
+            toast("遥测超时，暂不允许控制车灯；请检查小车供电和蓝牙链路");
+            return;
+        }
+        boolean targetOn = !lightOn;
+        if (sendCommand(targetOn ? "O1" : "O0", true)) {
+            lightOn = targetOn;
+            updateLightUi();
+            toast(targetOn ? "已发送：开灯" : "已发送：关灯");
+        }
+    }
+
+    private void updateLightUi() {
+        if (btnLight == null) return;
+        TextView b = (TextView) btnLight;
+        if (lightOn) {
+            b.setText("关灯");
+            b.setTextColor(COLOR_AMBER_TEXT);
+            b.setBackgroundResource(R.drawable.bg_btn_light_on);
+        } else {
+            b.setText("开灯");
+            b.setTextColor(COLOR_BLUE);
+            b.setBackgroundResource(R.drawable.bg_btn_ghost);
+        }
+    }
+
+    private void setDebugSwitchSilently(boolean on) {
+        syncingDebug = true;
+        if (swDebug != null && swDebug.isChecked() != on) swDebug.setChecked(on);
+        syncingDebug = false;
+    }
+
+    /** 设置页“调试模式”开关：开启发 K1，关闭发 K0；期间串口监视器只显示固件 50 ms 的 L/R 原始探头电平。 */
+    private void setDebugModeFromUser(boolean enable) {
+        if (enable) {
+            if (debugMode) return;
+            if (!connected || !bt.isConnected()) {
+                setDebugSwitchSilently(false);
+                toast("请先连接蓝牙串口再开启调试模式");
+                return;
+            }
+            if (!sendCommand("K1", false)) {
+                setDebugSwitchSilently(false);
+                return;
+            }
+            debugMode = true;
+            debugEnableAt = System.currentTimeMillis();
+            lastDebugRxMs = debugEnableAt;
+            debugTerminal.setLength(0);
+            prefs.edit().putBoolean("track_debug_dirty", true).apply();
+            refreshTerminalView();
+            toast("调试模式已开启：串口监视器每 50 ms 显示循迹探头 L/R 电平");
+        } else {
+            if (!debugMode) return;
+            boolean sent = false;
+            if (connected && bt.isConnected()) {
+                sent = sendCommand("K0", false);
+                if (sent) prefs.edit().putBoolean("track_debug_dirty", false).apply();
+            }
+            debugMode = false;
+            debugAckIgnoreUntil = System.currentTimeMillis() + 500L;
+            lastTelemetryMs = System.currentTimeMillis(); // 恢复普通遥测的看门狗宽限
+            refreshTerminalView();
+            toast(sent ? "调试模式已关闭，串口监视器已恢复普通数据"
+                    : "调试模式已关闭；重连小车后会自动发送 K0 恢复普通遥测");
+        }
+    }
+
+    /** 断开/退后台/销毁时的本地退出：尝试发 K0；失败则保留 dirty 标记，下次连接自动补发。 */
+    private void leaveDebugMode(boolean report) {
+        if (!debugMode && !prefs.getBoolean("track_debug_dirty", false)) return;
+        boolean sent = false;
+        if (connected && bt.isConnected()) {
+            try {
+                bt.write("K0");
+                sent = true;
+                prefs.edit().putBoolean("track_debug_dirty", false).apply();
+            } catch (Exception ignored) { }
+        }
+        debugMode = false;
+        debugAckIgnoreUntil = System.currentTimeMillis() + 500L;
+        setDebugSwitchSilently(false);
+        debugTerminal.setLength(0);
+        refreshTerminalView();
+        if (report && sent) toast("调试模式已关闭，串口监视器已恢复");
+    }
+
+    private void onDebugSample(String sample) {
+        lastDebugRxMs = System.currentTimeMillis();
+        debugTerminal.append(sample).append('\n');
+        if (debugTerminal.length() > DEBUG_LOG_MAX_CHARS) {
+            int cut = debugTerminal.indexOf("\n", debugTerminal.length() - DEBUG_LOG_MAX_CHARS);
+            if (cut >= 0) debugTerminal.delete(0, cut + 1);
+        }
+        refreshTerminalView();
     }
 
     private void applySensitivity(int progress) {
@@ -840,6 +1169,520 @@ public class MainActivity extends Activity {
     private void applyKeepScreenOn(boolean on) {
         if (on) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    }
+
+    // ========================= 二维轨迹建图 / 历史图 =========================
+
+    private void updateMapIdleUi() {
+        ((TextView) btnMapping).setText("开始建图");
+        btnMapping.setBackgroundResource(R.drawable.bg_btn_primary);
+        btnMapping.setAlpha(1f);
+        if (!mappingActive && activeMapPoints.isEmpty()) {
+            tvMapMeta.setText("空白二维图 · 等待开始建图");
+            mapView.clearMap();
+        }
+    }
+
+    private void onMappingButton() {
+        if (mappingActive) {
+            finishMapping(true);
+            return;
+        }
+        if (debugMode) {
+            toast("请先关闭设置里的调试模式，再开始建图");
+            return;
+        }
+        if (!connected || !bt.isConnected()) {
+            toast("请先连接蓝牙串口");
+            return;
+        }
+        if (telemetryStale) {
+            toast("遥测超时，暂不能开始建图；请检查小车供电和蓝牙链路");
+            return;
+        }
+        if (carRunning || startPendingSince > 0L) {
+            toast("小车正在运行或启动中，请先停止并回到待机后再开始建图");
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("开始建图")
+                .setMessage("请将小车放在寻迹图的起点，车头朝向出发方向。\n\n" +
+                        "放好后点击「确定」：APP 会切到「仅循迹 T1」并自动启动小车，小车沿黑线循迹，" +
+                        "同时按遥测实时记录并绘制二维轨迹。走完路线后点击「结束并保存」或停止小车，轨迹会存入历史图。")
+                .setNegativeButton("取消", null)
+                .setPositiveButton("确定", (d, w) -> startMappingRun())
+                .show();
+    }
+
+    private void startMappingRun() {
+        if (!connected || !bt.isConnected() || telemetryStale || carRunning) {
+            toast("状态已变化，请确认小车已连接且处于待机后再试");
+            return;
+        }
+        if (!sendCommand("T1", true)) return;
+        setScope(1, false);
+        resetLocalInput(true);
+        activeMapPoints.clear();
+        mappingActive = true;
+        mappingStarted = false;
+        mappingLastMs = 0L;
+        mapPoseX = 0f; mapPoseY = 0f; mapHeadingDeg = 0f; mapDistanceCm = 0f;
+        mapView.clearMap();
+        ((TextView) btnMapping).setText("结束并保存");
+        btnMapping.setBackgroundResource(R.drawable.bg_btn_stop);
+        tvMapMeta.setText("等待小车启动 · 仅循迹 T1 · 起点 (0, 0)");
+        if (!sendCommand("G", true)) {
+            mappingActive = false;
+            updateMapIdleUi();
+            return;
+        }
+        markStartPending();
+        showManualHint("建图已启动请求：小车将按 T1 循迹，实时记录二维轨迹", 2200);
+        toast("已发送启动：仅循迹 T1，开始记录轨迹");
+    }
+
+    private void cancelPendingMapping() {
+        if (mappingActive && !mappingStarted) {
+            mappingActive = false;
+            activeMapPoints.clear();
+            updateMapIdleUi();
+        }
+    }
+
+    /** 每帧遥测积分：F/B 按速度估算位移，L/R/X/Y 按固件同样的时间×角速度估算转角。 */
+    private void updateMapping(Telemetry t) {
+        if (!mappingActive) return;
+        long now = System.currentTimeMillis();
+        boolean trackingRun = "A".equals(t.mode) && carRunning;
+        if (!trackingRun) {
+            if (mappingStarted && ("I".equals(t.mode) || "S".equals(t.mode) || "M".equals(t.mode))) {
+                finishMapping(false);   // 硬件 PA15 或红色停车按钮停止后自动保存
+            }
+            return;
+        }
+        if (!mappingStarted) {
+            mappingStarted = true;
+            mappingLastMs = now;
+            mapPoseX = 0f; mapPoseY = 0f; mapHeadingDeg = 0f; mapDistanceCm = 0f;
+            activeMapPoints.clear();
+            activeMapPoints.add(new TrackMapView.Pt(0f, 0f));
+            mapView.setData(activeMapPoints, true, mapHeadingDeg);
+            tvMapMeta.setText("建图中 · 仅循迹 T1 · 轨迹点 1 · 估算 0.0 cm");
+            return;
+        }
+        long dtMs = now - mappingLastMs;
+        mappingLastMs = now;
+        if (dtMs <= 0) return;
+        if (dtMs > 600) dtMs = 600; // 卡顿/丢帧保护，避免轨迹瞬间拉出大直线
+        float speedFactor = Math.max(0f, Math.min(100f, t.speed)) / 100f;
+        char cmd = (t.cmd == null || t.cmd.isEmpty()) ? '-' : t.cmd.charAt(0);
+        float prevX = mapPoseX, prevY = mapPoseY;
+        if (cmd == 'L' || cmd == 'X') {
+            float rate = (cmd == 'L') ? MAP_PIVOT_DEG_PER_MS : MAP_SPIN_DEG_PER_MS;
+            mapHeadingDeg -= rate * dtMs * speedFactor;
+        } else if (cmd == 'R' || cmd == 'Y') {
+            float rate = (cmd == 'R') ? MAP_PIVOT_DEG_PER_MS : MAP_SPIN_DEG_PER_MS;
+            mapHeadingDeg += rate * dtMs * speedFactor;
+        } else if ((cmd == 'F' || cmd == 'B') && speedFactor > 0f) {
+            float dist = MAP_CM_PER_SEC_AT_100 * speedFactor * dtMs / 1000f;
+            double rad = Math.toRadians(mapHeadingDeg);
+            float sign = (cmd == 'F') ? 1f : -1f;
+            mapPoseX += (float) Math.sin(rad) * dist * sign;
+            mapPoseY += (float) Math.cos(rad) * dist * sign;
+            mapDistanceCm += dist;
+        }
+        while (mapHeadingDeg > 180f) mapHeadingDeg -= 360f;
+        while (mapHeadingDeg < -180f) mapHeadingDeg += 360f;
+        float moved = (float) Math.hypot(mapPoseX - prevX, mapPoseY - prevY);
+        if (activeMapPoints.isEmpty() || moved >= 0.03f) {
+            activeMapPoints.add(new TrackMapView.Pt(mapPoseX, mapPoseY));
+        }
+        mapView.setData(activeMapPoints, true, mapHeadingDeg);
+        tvMapMeta.setText(String.format(Locale.US, "建图中 · 仅循迹 T1 · 轨迹点 %d · 估算 %.1f cm",
+                activeMapPoints.size(), mapDistanceCm));
+    }
+
+    private void finishMapping(boolean stopCar) {
+        if (!mappingActive) return;
+        boolean started = mappingStarted;
+        mappingActive = false;
+        mappingStarted = false;
+        mappingLastMs = 0L;
+        if (stopCar && connected && bt.isConnected() && !telemetryStale) {
+            resetLocalInput(true);
+            if (sendCommand("H", true)) {
+                stopPendingSince = System.currentTimeMillis();
+                manualMode = false;
+                updateJoyState('S');
+                updateStartButton();
+            }
+        }
+        if (!started || activeMapPoints.size() < 2) {
+            activeMapPoints.clear();
+            updateMapIdleUi();
+            toast("轨迹太短，未保存");
+            return;
+        }
+        String time = new SimpleDateFormat("MM-dd HH:mm", Locale.US).format(new Date());
+        SavedMap sm = new SavedMap("轨迹 · " + time, time,
+                new ArrayList<>(activeMapPoints), mapDistanceCm);
+        savedMaps.add(0, sm);
+        while (savedMaps.size() > MAP_HISTORY_LIMIT) savedMaps.remove(savedMaps.size() - 1);
+        saveSavedMaps();
+        mapView.setData(new ArrayList<>(sm.points), false, mapHeadingDeg);
+        ((TextView) btnMapping).setText("开始建图");
+        btnMapping.setBackgroundResource(R.drawable.bg_btn_primary);
+        btnMapping.setAlpha(1f);
+        tvMapMeta.setText("已保存 · " + sm.name + " · " + sm.time + " · 可拖动 / 双指缩放查看");
+        toast("轨迹已保存到历史图");
+    }
+
+    private void showMapHistory() {
+        if (mappingActive) {
+            toast("正在建图，请先点击「结束并保存」");
+            return;
+        }
+        if (savedMaps.isEmpty()) {
+            toast("暂无历史图，先完成一次建图吧");
+            return;
+        }
+        LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        list.setPadding(dp(14), dp(6), dp(14), dp(6));
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("历史图")
+                .setNegativeButton("关闭", null)
+                .create();
+        for (int i = 0; i < savedMaps.size(); i++) {
+            final int index = i;
+            SavedMap m = savedMaps.get(i);
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(0, dp(7), 0, dp(7));
+            row.setClickable(true);
+
+            // 历史缩略图：复用 TrackMapView 自动适配整条轨迹，不响应触摸，避免和列表滚动冲突。
+            TrackMapView thumb = new TrackMapView(this);
+            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(dp(112), dp(82));
+            thumb.setLayoutParams(tlp);
+            thumb.setBackgroundResource(R.drawable.bg_card_soft);
+            thumb.setInteractive(false);
+            thumb.setData(m.points, false, 0f);
+
+            LinearLayout info = new LinearLayout(this);
+            info.setOrientation(LinearLayout.VERTICAL);
+            LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+            ilp.leftMargin = dp(12);
+            info.setLayoutParams(ilp);
+            TextView name = new TextView(this);
+            name.setText(m.name);
+            name.setTextColor(0xFF0F1E33);
+            name.setTextSize(14);
+            name.setTypeface(Typeface.DEFAULT_BOLD);
+            TextView time = new TextView(this);
+            time.setText(m.time);
+            time.setTextColor(COLOR_MUTED);
+            time.setTextSize(12);
+            time.setPadding(0, dp(4), 0, dp(4));
+            TextView viewHint = new TextView(this);
+            viewHint.setText("点击查看轨迹图");
+            viewHint.setTextColor(COLOR_BLUE);
+            viewHint.setTextSize(11);
+            info.addView(name); info.addView(time); info.addView(viewHint);
+
+            TextView delete = new TextView(this);
+            LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(dp(58), dp(34));
+            delete.setLayoutParams(dlp);
+            delete.setGravity(Gravity.CENTER);
+            delete.setText("删除");
+            delete.setTextSize(12);
+            delete.setTextColor(COLOR_RED);
+            delete.setBackgroundResource(R.drawable.bg_btn_small_red);
+            delete.setClickable(true);
+
+            row.addView(thumb); row.addView(info); row.addView(delete);
+            row.setOnClickListener(v -> {
+                mapView.setData(new ArrayList<>(m.points), false, 0f);
+                mapView.resetViewport();
+                tvMapMeta.setText("历史图 · " + m.name + " · " + m.time);
+                dialog.dismiss();
+                toast("已加载 " + m.name + "，可拖动/双指缩放查看");
+            });
+            delete.setOnClickListener(v -> {
+                // 删除指定历史轨迹并立即持久化；列表重建以刷新缩略图。
+                savedMaps.remove(index);
+                saveSavedMaps();
+                mapView.clearMap();
+                tvMapMeta.setText(savedMaps.isEmpty() ? "空白二维图 · 等待开始建图" : "已删除 " + m.name);
+                dialog.dismiss();
+                toast("已删除 " + m.name);
+                if (!savedMaps.isEmpty()) showMapHistory();
+            });
+            list.addView(row);
+            if (i < savedMaps.size() - 1) {
+                View divider = new View(this);
+                divider.setLayoutParams(new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1)));
+                divider.setBackgroundColor(getColor(R.color.line_soft));
+                list.addView(divider);
+            }
+        }
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(list);
+        dialog.setView(scroll);
+        dialog.show();
+    }
+
+    private void saveSavedMaps() {
+        try {
+            JSONArray arr = new JSONArray();
+            for (SavedMap m : savedMaps) {
+                JSONObject o = new JSONObject();
+                o.put("name", m.name);
+                o.put("time", m.time);
+                o.put("dist", m.distanceCm);
+                JSONArray pts = new JSONArray();
+                for (TrackMapView.Pt p : m.points) {
+                    pts.put(Math.round(p.x * 10f) / 10.0);
+                    pts.put(Math.round(p.y * 10f) / 10.0);
+                }
+                o.put("pts", pts);
+                arr.put(o);
+            }
+            prefs.edit().putString("track_maps_v1", arr.toString()).apply();
+        } catch (JSONException ignored) { }
+    }
+
+    private void loadSavedMaps() {
+        savedMaps.clear();
+        String raw = prefs.getString("track_maps_v1", "");
+        if (raw == null || raw.isEmpty()) return;
+        try {
+            JSONArray arr = new JSONArray(raw);
+            for (int i = 0; i < arr.length() && savedMaps.size() < MAP_HISTORY_LIMIT; i++) {
+                JSONObject o = arr.getJSONObject(i);
+                JSONArray pts = o.optJSONArray("pts");
+                if (pts == null || pts.length() < 4) continue;
+                List<TrackMapView.Pt> list = new ArrayList<>();
+                for (int j = 0; j + 1 < pts.length(); j += 2) {
+                    list.add(new TrackMapView.Pt((float) pts.getDouble(j), (float) pts.getDouble(j + 1)));
+                }
+                savedMaps.add(new SavedMap(o.optString("name", "历史轨迹"), o.optString("time", ""),
+                        list, (float) o.optDouble("dist", 0.0)));
+            }
+        } catch (JSONException ignored) { savedMaps.clear(); }
+    }
+
+    // ========================= 手机端 OCC 2.5D =========================
+
+    private void onOccStartButton() {
+        if (occPhase == 3) { startOccDrivePhase(); return; }
+        if (occActive) { finishOccMapping(true); return; }
+        if (debugMode) { toast("请先关闭循迹调试模式"); return; }
+        if (!connected || !bt.isConnected()) { toast("请先连接蓝牙串口"); return; }
+        if (telemetryStale) { toast("遥测超时，请检查小车链路"); return; }
+        if (carRunning || startPendingSince > 0L || mappingActive) { toast("请先停止小车/轨迹建图，回到待机后再开始 OCC"); return; }
+        new AlertDialog.Builder(this)
+                .setTitle("选择 OCC 建图方式")
+                .setItems(new String[]{"原地旋转扫描（自动转一圈）", "手动控制小车建图"}, (d, which) -> {
+                    if (which == 0) {
+                        new AlertDialog.Builder(this)
+                                .setTitle("原地旋转扫描")
+                                .setMessage("请将小车放在空旷处、留出原地旋转空间。\n\n" +
+                                        "APP 会发 N1 + G1，小车进入手动待命并已刹停；随后自动原地转一圈（360°）扫描轮廓，" +
+                                        "完成后自动停车，绝不自动开始循迹/避障。小车的起始朝向定义为 0°。")
+                                .setNegativeButton("取消", null)
+                                .setPositiveButton("确定", (dd, ww) -> startOccMapping(true)).show();
+                    } else {
+                        startOccMapping(false);
+                    }
+                }).setNegativeButton("取消", null).show();
+    }
+
+    private void startOccMapping(boolean autoRotate) {
+        if (occResumeArmed || occView.isAlignMode()) {
+            occView.startMappingContinue(occView.getAlignX(), occView.getAlignY(), occView.getAlignHeading());
+        } else {
+            occView.startMapping(0f, 0f, 0f);
+        }
+        if (!sendCommand("N1", false)) { occView.stopMapping(); return; }
+        occActive = true; occEnableAt = System.currentTimeMillis(); occAckIgnoreUntil = occEnableAt + 800L;
+        occPhase = autoRotate ? 1 : 5; occPrevFrameMs = -1L; occSweepDeg = 0f;
+        startPendingSince = 0L; // 感知流模式不返回普通JSON，由原始帧确认运行
+        occResumeArmed = false;
+        occView.setAlignMode(false);
+        occView.setContourHull(autoRotate);
+        btnOccAlign.setText("对齐起点");
+        btnOccStart.setText(autoRotate ? "等待启动旋转…" : "停止手动建图并保存");
+        btnOccStart.setBackgroundResource(R.drawable.bg_btn_stop);
+        btnOccStart.setTextColor(0xFFFFFFFF);
+        tvOccMeta.setText(autoRotate ? "OCC 启动中 · 等待进入手动待命，随后原地旋转 360° 扫描轮廓…"
+                : "手动 OCC 建图中 · 小车起始朝向=0°（右转为正、左转为负），请在遥控页推动摇杆建图");
+        resetLocalInput(true);
+        // G1：进入运行循环但保持手动待命并已刹停，绝不在未准备时自动循迹/避障。
+        if (!sendCommand("G1", true)) { finishOccMapping(false); return; }
+        mainHandler.removeCallbacks(occBeginSpin);
+        if (autoRotate) {
+            mainHandler.postDelayed(occBeginSpin, 450L);
+            toast("OCC 已启动：先原地旋转一圈扫描轮廓");
+        } else {
+            // 手动模式：G1 已进入手动待命，切到遥控页直接用现有双摇杆驾驶；OCC 在后台持续记录。
+            setPage(PAGE_REMOTE);
+            toast("OCC 手动建图已开启：用摇杆驾驶，起始朝向为 0°；回 OCC 页查看/停止保存");
+        }
+    }
+
+    private void startOccDrivePhase() {
+        if (occPhase != 3 || !occActive) return;
+        if (!connected || !bt.isConnected()) { toast("蓝牙未连接"); return; }
+        if (!sendCommand("T1", true)) return;
+        setScope(1, false);
+        if (!sendCommand("A", true)) return;
+        occPhase = 4; occPrevFrameMs = -1L;
+        occView.setContourHull(false);
+        btnOccStart.setText("停止并保存");
+        btnOccStart.setBackgroundResource(R.drawable.bg_btn_stop);
+        btnOccStart.setTextColor(0xFFFFFFFF);
+        tvOccMeta.setText("360° 轮廓完成 · 已切回自动 A 并限定 T1 仅循迹，继续行驶建图中…");
+        toast("轮廓扫描完成，已开始 T1 循迹并继续补充 OCC 地图");
+    }
+
+    private void handleOccFrame(String line) {
+        if (!occActive || !occView.isMapping()) return;
+        String[] p = line.split(",");
+        if (p.length < 7) return;
+        try {
+            long ms = Long.parseLong(p[1].trim());
+            float dist = Float.parseFloat(p[2].trim());
+            boolean oL = "1".equals(p[3].trim()), oR = "1".equals(p[4].trim());
+            String cmd = p[5].trim();
+            int spd = Integer.parseInt(p[6].trim());
+            char c = cmd.isEmpty() ? '-' : cmd.charAt(0);
+            occView.integrateFrame(ms, dist, oL, oR, c, spd);
+            if (occPrevFrameMs >= 0L && occPhase == 2 && c == 'Y') {
+                long dt = ms - occPrevFrameMs;
+                if (dt > 0 && dt <= 300) occSweepDeg += OCC_SPIN_DEG_PER_MS * dt * spd / 100f;
+            }
+            occPrevFrameMs = ms;
+            String rangeText = dist >= 0 ? String.format(Locale.US, "%.1fcm", dist) : "无回波";
+            if (occPhase == 5) {
+                // 手动 OCC：G1 已在运行循环；用 OCC 原始帧确认运行，解锁遥控摇杆。
+                if (!carRunning) { carRunning = true; manualMode = true; lastFwMode = "M"; updateStartButton(); }
+                float hd = occView.getHeadingDeg();
+                String turnText;
+                if (Math.abs(hd) < 0.5f) turnText = "0°（起点方向）";
+                else if (hd > 0f) turnText = String.format(Locale.US, "+%.0f°（相对起点右转）", hd);
+                else turnText = String.format(Locale.US, "%.0f°（相对起点左转）", hd);
+                tvOccMeta.setText(String.format(Locale.US, "手动OCC · 朝向 %s · 距离 %s · 网格 %d 格",
+                        turnText, rangeText, occView.getCellCount()));
+            } else if (occPhase == 1) {
+                tvOccMeta.setText("OCC 感知流已连接 · 准备原地旋转扫描…");
+            } else if (occPhase == 2) {
+                tvOccMeta.setText(String.format(Locale.US, "原地旋转扫描 %.0f° / 360° · 距离 %s · 网格 %d 格",
+                        Math.min(360f, occSweepDeg), rangeText, occView.getCellCount()));
+                if (occSweepDeg >= 360f) {
+                    // 一圈扫描完成：先刹停仍在运行的手动待命(M/S)，恢复原手动速度设置，绝不自动进入循迹。
+                    sendCommand("S", true);
+                    sendCommand("V" + speed, true);
+                    occPhase = 3;
+                    occPrevFrameMs = -1L;
+                    btnOccStart.setText("继续 T1 循迹建图");
+                    btnOccStart.setBackgroundResource(R.drawable.bg_btn_primary);
+                    btnOccStart.setTextColor(0xFFFFFFFF);
+                    tvOccMeta.setText(String.format(Locale.US,
+                            "360° 轮廓扫描完成 · 已停车保持手动待命 · 网格 %d 格 · 可继续 T1 或保存", occView.getCellCount()));
+                    toast("360° 轮廓扫描完成并已停车，可点「继续 T1 循迹建图」或「保存」");
+                }
+            } else if (occPhase == 4) {
+                tvOccMeta.setText(String.format(Locale.US, "OCC 行驶建图中 · T1 · 距离 %s · 网格 %d 格 · %s",
+                        rangeText, occView.getCellCount(),
+                        occView.getRenderMode() == 1 ? "2.5D柱体" : "热力轮廓"));
+            }
+        } catch (Exception ignored) { }
+    }
+
+    private void finishOccMapping(boolean stopCar) {
+        if (!occActive) return;
+        boolean wasRotating = occPhase == 2;
+        occActive = false;
+        occPhase = 0;
+        mainHandler.removeCallbacks(occBeginSpin);
+        occPrevFrameMs = -1L; occSweepDeg = 0f;
+        occView.stopMapping();
+        if (connected && bt.isConnected() && !telemetryStale) {
+            if (wasRotating) sendCommand("V" + speed, false); // 恢复用户原手动速度，避免扫描速度40%被保存
+            sendCommand("N0", false);
+            occAckIgnoreUntil = System.currentTimeMillis() + 800L;
+            lastTelemetryMs = System.currentTimeMillis();
+        }
+        if (stopCar && connected && bt.isConnected() && !telemetryStale) {
+            resetLocalInput(true);
+            if (sendCommand("H", true)) {
+                stopPendingSince = System.currentTimeMillis(); manualMode = false;
+                updateJoyState('S'); updateStartButton();
+            }
+        }
+        btnOccStart.setText("开始 OCC 建图");
+        btnOccStart.setBackgroundResource(R.drawable.bg_btn_primary);
+        btnOccStart.setTextColor(0xFFFFFFFF);
+        saveCurrentOcc();
+    }
+
+    private void saveCurrentOcc() {
+        if (occView.getCells().isEmpty()) { toast("当前 OCC 地图为空，无需保存"); return; }
+        try {
+            JSONObject o = occView.exportJson("OCC " + new SimpleDateFormat("MM-dd HH:mm", Locale.US).format(new Date()));
+            occSaved.add(0, o);
+            while (occSaved.size() > 8) occSaved.remove(occSaved.size() - 1);
+            saveOccMaps();
+            toast("OCC 地图已保存到手机（" + occView.getCellCount() + " 格）");
+        } catch (JSONException e) { toast("保存 OCC 失败"); }
+    }
+
+    private void toggleOccAlign() {
+        if (occActive) { toast("请先停止当前 OCC 建图"); return; }
+        if (occView.getCellCount() == 0 && occSaved.isEmpty()) { toast("暂无地图可对齐，先开始一次 OCC 建图"); return; }
+        if (occView.isAlignMode()) {
+            occView.setAlignMode(false); btnOccAlign.setText("对齐起点");
+            tvOccMeta.setText("起点已对齐 · 点「开始 T1 建图」将在旧地图上继续更新");
+        } else {
+            occView.setAlignPose(occView.getAlignX(), occView.getAlignY(), occView.getAlignHeading());
+            occView.setAlignMode(true); occResumeArmed = true; btnOccAlign.setText("完成对齐");
+            tvOccMeta.setText(String.format(Locale.US, "对齐起点：X=%.1f Y=%.1f 朝向=%.0f° · 单指拖动绿色小车，±15°旋转", occView.getAlignX(), occView.getAlignY(), occView.getAlignHeading()));
+        }
+    }
+
+    private void showOccHistory() {
+        if (occActive) { toast("正在 OCC 建图，请先停止并保存"); return; }
+        if (occSaved.isEmpty()) { toast("暂无历史 OCC 地图"); return; }
+        CharSequence[] names = new CharSequence[occSaved.size()];
+        for (int i = 0; i < occSaved.size(); i++) names[i] = occSaved.get(i).optString("name", "OCC 地图");
+        new AlertDialog.Builder(this).setTitle("历史 OCC 地图").setItems(names, (d, w) -> {
+            try {
+                occView.importJson(occSaved.get(w));
+                occView.setAlignPose(occView.getPoseX(), occView.getPoseY(), occView.getHeadingDeg());
+                occResumeArmed = true;
+                tvOccMeta.setText("已加载 " + names[w] + " · 可点「对齐起点」人工拖动/旋转后续建");
+            } catch (JSONException ignored) { toast("地图数据损坏"); }
+        }).setNegativeButton("关闭", null).show();
+    }
+
+    private File occFile() { return new File(getFilesDir(), "occ_maps.json"); }
+    private void saveOccMaps() {
+        try (FileOutputStream out = new FileOutputStream(occFile())) {
+            JSONArray arr = new JSONArray(); for (JSONObject o : occSaved) arr.put(o);
+            out.write(arr.toString().getBytes(StandardCharsets.UTF_8));
+        } catch (Exception ignored) { }
+    }
+    private void loadOccMaps() {
+        occSaved.clear();
+        File f = occFile(); if (!f.exists()) return;
+        try (FileInputStream in = new FileInputStream(f)) {
+            ByteArrayOutputStream bos = new ByteArrayOutputStream(); byte[] buf = new byte[4096]; int n;
+            while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+            JSONArray arr = new JSONArray(new String(bos.toByteArray(), StandardCharsets.UTF_8));
+            for (int i = 0; i < arr.length() && occSaved.size() < 8; i++) occSaved.add(arr.getJSONObject(i));
+        } catch (Exception ignored) { occSaved.clear(); }
     }
 
     // ========================= 连接 =========================
@@ -876,12 +1719,33 @@ public class MainActivity extends Activity {
     private void updateStartButton() {
         if (btnStart == null) return;
         boolean running = connected && bt.isConnected() && !telemetryStale && carRunning;
-        ((TextView) btnStart).setText(running ? "已启动" : "启动");
-        btnStart.setAlpha(running ? 0.55f : 1f);
+        TextView b = (TextView) btnStart;
+        if (stopPendingSince > 0L) {
+            b.setText("停止中…");
+            btnStart.setAlpha(0.72f);
+        } else if (startPendingSince > 0L) {
+            b.setText("启动中…");
+            btnStart.setAlpha(0.72f);
+        } else if (running) {
+            b.setText("已启动");
+            btnStart.setAlpha(1f);
+        } else {
+            b.setText("启动");
+            btnStart.setAlpha(1f);
+        }
     }
 
     private void safeDisconnect(boolean log) {
         if (connected && bt.isConnected()) {
+            if (occActive) {
+                try { bt.write("N0"); } catch (Exception ignored) { }
+            }
+            if (debugMode || prefs.getBoolean("track_debug_dirty", false)) {
+                try {
+                    bt.write("K0");
+                    prefs.edit().putBoolean("track_debug_dirty", false).apply();
+                } catch (Exception ignored) { }
+            }
             try {
                 bt.write("S");
                 if (log) {
@@ -959,6 +1823,7 @@ public class MainActivity extends Activity {
         lastFwMode = "";
         startPendingSince = 0L;
         startUnconfirmed = false;
+        stopPendingSince = 0L;
         resetLocalInput(true);
         resetLiveData();
         refreshConnUi();
@@ -1009,6 +1874,10 @@ public class MainActivity extends Activity {
 
     // ========================= 命令 / 动作安全 =========================
 
+    private static int clampSpeed(int v) {
+        return Math.max(0, Math.min(100, v));
+    }
+
     private boolean canDriveNow() {
         return connected && bt.isConnected() && !telemetryStale && carRunning;
     }
@@ -1020,11 +1889,19 @@ public class MainActivity extends Activity {
         }
         try {
             bt.write(cmd);
+            lastSentCommand = cmd;
             if (log) appendTerminal("[TX] " + cmd);
             return true;
         } catch (Exception e) {
             appendTerminal("[ERR] 发送失败: " + e.getMessage());
             return false;
+        }
+    }
+
+    /** 松手/回中时紧跟一条冗余 S（不重复记日志）：两条 S 保持 FIFO 在最后，进一步缩短停车延迟。 */
+    private void sendStopRedundant() {
+        if (connected && bt.isConnected()) {
+            try { bt.write("S"); } catch (Exception ignored) { }
         }
     }
 
@@ -1084,6 +1961,7 @@ public class MainActivity extends Activity {
         lastFwMode = "";
         startPendingSince = 0L;
         startUnconfirmed = false;
+        stopPendingSince = 0L;
         updateJoyState('S');
         refreshConnUi();
         updateManualHint();
@@ -1096,6 +1974,46 @@ public class MainActivity extends Activity {
 
     private void onSerialLine(String line) {
         if (line == null || line.isEmpty()) return;
+        String rawTrim = line.trim();
+        long nowTop = System.currentTimeMillis();
+
+        // 循迹调试数据流：只有调试模式显示；关闭开关后过滤在途残余行，不污染原来的普通串口日志。
+        if (TRACK_DEBUG_LINE.matcher(rawTrim).matches()) {
+            if (debugMode) onDebugSample(rawTrim);
+            return;
+        }
+        if (rawTrim.startsWith("O,")) {
+            if (occActive) handleOccFrame(rawTrim);
+            return;
+        }
+        if (occActive) {
+            if ("ERR".equals(rawTrim) && nowTop - occEnableAt < 1500L) {
+                occActive = false; occPhase = 0; mainHandler.removeCallbacks(occBeginSpin); occView.stopMapping();
+                btnOccStart.setText("开始 OCC 建图");
+                btnOccStart.setBackgroundResource(R.drawable.bg_btn_primary);
+                toast("OCC 感知流开启失败：固件不支持 N1，请烧录最新固件");
+            }
+            return;
+        }
+        if (nowTop < occAckIgnoreUntil && ("OK".equals(rawTrim) || "PONG".equals(rawTrim))) return;
+        if (debugMode) {
+            if ("OK".equals(rawTrim) || "PONG".equals(rawTrim)) return;
+            if ("ERR".equals(rawTrim)) {
+                if (nowTop - debugEnableAt < 1500L) {
+                    // 旧固件不识别 K1：回滚开关与显示状态，避免误以为已在调试。
+                    debugMode = false;
+                    setDebugSwitchSilently(false);
+                    debugTerminal.setLength(0);
+                    prefs.edit().putBoolean("track_debug_dirty", false).apply();
+                    refreshTerminalView();
+                    toast("调试模式开启失败：固件返回 ERR，请烧录支持 K1/K0 的最新固件");
+                }
+                return;
+            }
+        } else if (nowTop < debugAckIgnoreUntil
+                && ("OK".equals(rawTrim) || "PONG".equals(rawTrim))) {
+            return; // 忽略 K0 关闭应答，原串口监视器内容保持不变
+        }
         Telemetry t = Telemetry.parse(line);
 
         if (t == null) {
@@ -1108,10 +2026,21 @@ public class MainActivity extends Activity {
                     handleStartNotConfirmed("固件返回 ERR，拒绝或不支持 G/G1 启动命令");
                     return;
                 }
+                if (stopPendingSince > 0L) {
+                    stopPendingSince = 0L;
+                    String msg = "停止未生效：固件返回 ERR，可能未烧录支持 H 的最新固件；可先点红色「停车」S 或按 PA15。";
+                    appendTerminal("[WARN] " + msg);
+                    addEvent(nowClock(), "停止未生效 · 请检查固件版本", COLOR_RED);
+                    toast(msg);
+                    updateStartButton();
+                    updateManualHint();
+                    return;
+                }
                 long now = System.currentTimeMillis();
                 if (now - lastRejectToastMs > 1200) {
                     lastRejectToastMs = now;
-                    toast("小车返回 ERR：命令被拒绝。待机可点「启动」/切换模式自动启动，或检查命令格式");
+                    toast("小车返回 ERR：命令 " + lastSentCommand +
+                            " 被拒绝。请确认板上固件为最新 v1.9（支持 G/G1/N1/H），并检查小车是否处于待机可启动状态");
                     updateManualHint();
                 }
             }
@@ -1131,7 +2060,7 @@ public class MainActivity extends Activity {
                 refreshConnUi();
                 updateManualHint();
             }
-            appendTerminal("[RX] " + line);
+            if (!debugMode) appendTerminal("[RX] " + line);
             return;
         }
 
@@ -1143,8 +2072,10 @@ public class MainActivity extends Activity {
         else if ("TURN".equals(t.event)) color = 0xFF38BDF8;
         else if ("BATT".equals(t.event)) color = COLOR_GREEN_TEXT;
         else if ("HELLO".equals(t.event) || "LINK".equals(t.event)) color = COLOR_BLUE;
-        addEvent(shortTime(t.time), text, color);
-        appendTerminal("[EVENT] " + text);
+        if (!debugMode) {
+            addEvent(shortTime(t.time), text, color);
+            appendTerminal("[EVENT] " + text);
+        }
 
         if ("DIST".equals(t.event)) {
             if (t.cm >= 0f) {
@@ -1176,7 +2107,13 @@ public class MainActivity extends Activity {
     private void updateTelemetry(Telemetry t) {
         long now = System.currentTimeMillis();
         lastFwMode = t.mode == null ? "" : t.mode;
-        if ("M".equals(lastFwMode)) {
+        if (stopPendingSince > 0L) {
+            // H 已发出：在途的旧 A/M 帧仍可能先到，期间保持本地锁定；收到 S/I 才确认退出运行。
+            if ("I".equals(lastFwMode) || "S".equals(lastFwMode)) stopPendingSince = 0L;
+            manualMode = false;
+            carRunning = false;
+            if (currentMotion != 'S') resetLocalInput(true);
+        } else if ("M".equals(lastFwMode)) {
             manualMode = true;
             carRunning = true;
         } else if ("A".equals(lastFwMode)) {
@@ -1214,6 +2151,8 @@ public class MainActivity extends Activity {
         tvObstacle.setTextColor(t.obstacleLeft || t.obstacleRight ? COLOR_RED : COLOR_GREEN_TEXT);
         tvLight.setText(t.light ? "亮" : "灭");
         tvLight.setTextColor(t.light ? COLOR_AMBER : COLOR_MUTED);
+        lightOn = t.light;                 // 以真实遥测为准（含光敏自动灯光引起的变化）
+        updateLightUi();
         tvAdc.setText(String.valueOf(t.adc));
 
         String modeName = modeName(t.mode);
@@ -1259,6 +2198,16 @@ public class MainActivity extends Activity {
             else if (manualMode) updateJoyState(t.cmd == null || t.cmd.isEmpty() ? 'S' : t.cmd.charAt(0));
             else updateJoyState('S');
         }
+
+        // 固件 v1.7+ 周期帧带 vset：上电/重连/清 APP 数据后以小车 Flash 保存的全局手动百分比为准。
+        // 正在拖动或刚下发速度时给在途旧帧留 500ms 宽限，避免把滑杆回弹到旧值。
+        if (t.manualSpeed >= 0 && t.manualSpeed <= 100
+                && !speedDragging && now >= speedEditUntilMs && t.manualSpeed != speed) {
+            speed = clampSpeed(t.manualSpeed);
+            prefs.edit().putInt("speed", speed).apply();
+            applySpeedUi();
+        }
+        updateMapping(t);
         updateStartButton();
     }
 
@@ -1276,6 +2225,8 @@ public class MainActivity extends Activity {
         tvObstacle.setTextColor(COLOR_MUTED);
         tvLight.setText("--");
         tvLight.setTextColor(COLOR_MUTED);
+        lightOn = false;
+        updateLightUi();
         tvAdc.setText("--");
         updateJoyState('S');
         tvDataMode.setText("--");
@@ -1457,11 +2408,15 @@ public class MainActivity extends Activity {
         String line = "[" + nowClock() + "] " + text;
         terminal.append(line).append('\n');
         if (terminal.length() > 20000) terminal.delete(0, terminal.length() - 16000);
-        if (dlgTerminalView != null) {
-            dlgTerminalView.setText(terminal.toString());
-            if (dlgTerminalScroll != null) {
-                dlgTerminalScroll.post(() -> dlgTerminalScroll.fullScroll(View.FOCUS_DOWN));
-            }
+        refreshTerminalView();
+    }
+
+    /** 串口监视器打开时：调试模式显示 L/R 原始流，普通模式显示原有带时间戳日志；关闭调试立即切回。 */
+    private void refreshTerminalView() {
+        if (dlgTerminalView == null) return;
+        dlgTerminalView.setText(debugMode ? debugTerminal.toString() : terminal.toString());
+        if (dlgTerminalScroll != null) {
+            dlgTerminalScroll.post(() -> dlgTerminalScroll.fullScroll(View.FOCUS_DOWN));
         }
     }
 
@@ -1523,15 +2478,16 @@ public class MainActivity extends Activity {
                     action = "停车";
                 }
             } else if (s.contains("加速") || s.contains("快一点")) {
-                // 客户交互：非手动状态先 S 刹停接管，再切手动快档；不会保留自动模式的电机输出。
+                // 非手动状态先 S 刹停接管，再按百分比增加速度；不会保留自动模式的电机输出。
                 if (!manualMode) {
                     resetLocalInput(true);
                     if (sendCommand("S", true)) manualMode = true;
                 }
                 if (uiMode != MODE_MANUAL) applyModeUiVisual(MODE_MANUAL);
                 if (currentMotion != 'S') updateJoyState(currentMotion);
-                setSpeed(SPEED_FAST, true);
-                action = "加速到 " + SPEED_FAST + "%（手动快档）";
+                int nextSpeed = clampSpeed(speed + SPEED_STEP);
+                setSpeed(nextSpeed, true);
+                action = "加速到 " + nextSpeed + "%";
             } else if (s.contains("减速") || s.contains("慢一点")) {
                 if (!manualMode) {
                     resetLocalInput(true);
@@ -1539,8 +2495,9 @@ public class MainActivity extends Activity {
                 }
                 if (uiMode != MODE_MANUAL) applyModeUiVisual(MODE_MANUAL);
                 if (currentMotion != 'S') updateJoyState(currentMotion);
-                setSpeed(SPEED_SLOW, true);
-                action = "减速到 " + SPEED_SLOW + "%（手动慢档）";
+                int nextSpeed = clampSpeed(speed - SPEED_STEP);
+                setSpeed(nextSpeed, true);
+                action = "减速到 " + nextSpeed + "%";
             } else {
                 char cmd = 0;
                 String name = "";
@@ -1593,7 +2550,7 @@ public class MainActivity extends Activity {
         tv.setPadding(dp(10), dp(10), dp(10), dp(10));
         tv.setBackgroundResource(R.drawable.bg_card_soft);
         tv.setMinHeight(dp(300));
-        tv.setText(terminal.toString());
+        tv.setText(debugMode ? debugTerminal.toString() : terminal.toString());
         scroll.addView(tv);
 
         EditText input = new EditText(this);
@@ -1618,7 +2575,8 @@ public class MainActivity extends Activity {
         clear.setTextColor(COLOR_MUTED);
         clear.setPadding(dp(16), dp(10), dp(16), dp(10));
         clear.setOnClickListener(v -> {
-            terminal.setLength(0);
+            if (debugMode) debugTerminal.setLength(0);
+            else terminal.setLength(0);
             tv.setText("");
         });
 
@@ -1639,9 +2597,14 @@ public class MainActivity extends Activity {
         root.addView(scroll);
         root.addView(input);
         root.addView(buttons);
+        if (debugMode) {
+            // 调试模式只读观测 L/R 原始流；退出调试后恢复原来的输入框、发送/清空按钮与普通日志。
+            input.setVisibility(View.GONE);
+            buttons.setVisibility(View.GONE);
+        }
 
         AlertDialog dlg = new AlertDialog.Builder(this)
-                .setTitle("串口监视器")
+                .setTitle(debugMode ? "串口监视器 · 循迹调试（50 ms）" : "串口监视器")
                 .setView(root)
                 .setNegativeButton("关闭", null)
                 .create();
@@ -1721,16 +2684,23 @@ public class MainActivity extends Activity {
                 + "L / R  单轮左转 / 右转\n"
                 + "X / Y  原地左旋 / 右旋\n"
                 + "S  停车并进入/保持手动接管\n"
-                + "V0~V100  只调速，不进入手动、不单独驱动电机\n"
+                + "V0~V100  百分比调速（APP 手动页滑杆 0~100%）；只改手动速度系数，不进入手动、不单独驱动电机。\n"
+                + "         固件在数值稳定 150 ms 后掉电保存到内部 Flash，重启恢复；周期帧 vset 回传当前保存值，APP 自动同步滑杆。\n"
                 + "A  明确交回自动模式\n"
                 + "T0 / T1 / T2  自动范围：仅避障 / 仅循迹 / 循迹+避障\n"
                 + "G / G0  待机时软件启动 → 按当前范围自动运行（等同按 PA15）\n"
                 + "G1  待机时软件启动 → 手动待命且已刹停，推杆前不自动行驶\n"
+                + "H  软件停止程序 → 刹车并退出运行循环回到待机 I（等同运行中再按一次 PA15）\n"
+                + "O1 / O0  开灯 / 关灯；关闭光敏自动灯光并手动覆盖，待机/运行均可用，不进入手动\n"
+                + "K1 / K0  循迹调试：K1 暂停普通 JSON 遥测，每 50 ms 输出一行 L:n,R:n（PB13左/PB12右原始电平）；K0 退出并恢复普通遥测\n"
+                + "N1 / N0  OCC 原始感知流：N1 暂停普通 JSON，每100 ms输出 O,ms,dist,oL,oR,cmd,spd；N0 退出恢复普通遥测\n"
                 + "D  单次测距；P  心跳（只回 PONG，不续期失联计时）\n\n"
                 + "安全语义：\n"
-                + "1. 待机（I）或已停车（S）可点底部「启动」、切换模式/自动范围自动启动，也可按车上 PA15；待机接受 G/G1/P/D/T/V/A，其他动作回 ERR。\n"
+                + "1. 底部「启动」是 PA15 的软件切换：待机按下启动（启动中…→已启动），运行中再按一次发 H 停止程序回到待机；也可点自动范围/切模式自动启动。待机接受 G/G1/H/P/D/T/V/A/O0/O1/K1/K0，其他动作回 ERR。\n"
                 + "2. 手动模式 2 秒没有新的 F/B/L/R/X/Y/S 命令 → 固件自动刹停并保持 M，不会自行恢复到自动。\n"
-                + "3. 本 APP 按住摇杆或语音锁存时每 500 ms 续发当前动作，松手立即发 S；切页/断开前也先发 S。\n"
+                + "3. 本 APP 按住摇杆或语音锁存时每 100 ms 续发当前动作，松手立即发 S（并补一条冗余 S）；切页/断开前也先发 S。\n"
+                + "   固件 v1.9 手动行驶时跳过阻塞测距并一次排空命令队列，按下/松手响应明显更快；松手后仍可能有少量机械滑行。\n"
+                + "   手动速度（V 设置）独立于自动/循迹固定速度：把 APP 调到 70% 不会改变循迹的 50% 速度。\n"
                 + "4. 1.5 秒无周期帧视为遥测超时：停止续发、尝试发 S 并锁定控制，恢复后自动解封。\n\n"
                 + "上行：每 200 ms 一行 JSON（mode / cmd / spd / dist / oL / oR / ang / dir / light / adc / auto）；"
                 + "事件 e = OBST / CLEAR / TURN / DIST / BATT / HELLO / LINK。\n"
@@ -1750,6 +2720,8 @@ public class MainActivity extends Activity {
     @Override
     protected void onPause() {
         super.onPause();
+        if (debugMode) leaveDebugMode(false);
+        if (occActive) finishOccMapping(true);
         // 退到后台/切到系统语音界面时立即刹停，不在后台继续续发摇杆或语音动作。
         if (currentMotion != 'S') {
             if (connected && bt.isConnected() && !telemetryStale) {
@@ -1768,7 +2740,7 @@ public class MainActivity extends Activity {
     public void onBackPressed() {
         if (pageSettings.getVisibility() == View.VISIBLE) {
             closeSettings();
-        } else if (page == PAGE_DATA) {
+        } else if (page != PAGE_REMOTE) {
             setPage(PAGE_REMOTE);
         } else {
             super.onBackPressed();
@@ -1779,6 +2751,9 @@ public class MainActivity extends Activity {
     protected void onDestroy() {
         stopHousekeeping();
         if (hintResetRunnable != null) mainHandler.removeCallbacks(hintResetRunnable);
+        if (mappingActive) finishMapping(false);
+        if (occActive) finishOccMapping(false);
+        leaveDebugMode(false);
         if (bt.isConnected()) {
             // 主动退出前先刹停；进程被直接杀时由固件 2 秒失联保护兜底。
             try { bt.write("S"); } catch (Exception ignored) { }
@@ -1801,6 +2776,20 @@ public class MainActivity extends Activity {
             this.time = time;
             this.text = text;
             this.color = color;
+        }
+    }
+
+    private static class SavedMap {
+        final String name;
+        final String time;
+        final List<TrackMapView.Pt> points;
+        final float distanceCm;
+
+        SavedMap(String name, String time, List<TrackMapView.Pt> points, float distanceCm) {
+            this.name = name;
+            this.time = time;
+            this.points = points;
+            this.distanceCm = distanceCm;
         }
     }
 }

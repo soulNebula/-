@@ -4,12 +4,17 @@
 #include "Delay.h"
 #include "light.h"
 #include "lightsensor.h"
+#include "btlink.h"
 
 /* ======================= 内部状态 ======================= */
 static char     s_mode  = 'I';
 static float    s_dist  = -1.0f;
 static char     s_cmd   = '-';
 static uint8_t  s_speed = 0;
+static uint8_t  s_speed_setting = 70; /* 手动速度系数设定值（V0~V100，掉电保存）；与自动/循迹速度无关 */
+static uint8_t  s_raw_debug;          /* 1 = 循迹探头调试：暂停常规遥测/事件，只由 BT 模块发 L/R 原始值 */
+static uint8_t  s_occ_stream;         /* 1 = OCC 感知流：每100ms发紧凑原始帧 O,ms,dist,oL,oR,cmd,spd */
+static uint32_t s_last_occ_ms;
 static uint8_t  s_auto_scope = 2;   /* 自动范围：0 仅避障 / 1 仅循迹 / 2 循迹+避障 */
 static uint32_t s_angle_mdeg;      /* 当前转弯已转角度，单位：千分之一度 */
 static uint32_t s_last_tick_ms;
@@ -123,6 +128,7 @@ static void send_turn_event(uint32_t ms, char dir, uint32_t mdeg)
     char b[72];
     uint8_t n = 0;
 
+    if (s_raw_debug || s_occ_stream) return;
     n = put_head(b, n, ms);
     n = put_str(b, n, "\"e\":\"TURN\",\"dir\":\"");
     b[n++] = dir;
@@ -139,7 +145,7 @@ static void send_turn_event(uint32_t ms, char dir, uint32_t mdeg)
  *  "oL":0,"oR":0,"ang":45,"dir":"R","light":1,"adc":2261} */
 static void send_frame(uint32_t ms)
 {
-    char b[160];
+    char b[176];
     uint8_t n = 0;
 
     n = put_head(b, n, ms);
@@ -147,6 +153,8 @@ static void send_frame(uint32_t ms)
     n = put_str(b, n, "\",\"cmd\":\"");   b[n++] = s_cmd;
     n = put_str(b, n, "\",\"spd\":");
     n = put_u32(b, n, (uint32_t)s_speed);
+    n = put_str(b, n, ",\"vset\":");
+    n = put_u32(b, n, (uint32_t)s_speed_setting);
     n = put_str(b, n, ",\"dist\":");
     n = put_dist(b, n, s_dist);
     n = put_str(b, n, ",\"oL\":");
@@ -191,6 +199,42 @@ void Telemetry_SetMode(char mode)
     s_mode = mode;
 }
 
+void Telemetry_SetSpeedSetting(uint8_t speed)
+{
+    s_speed_setting = (speed > 100U) ? 100U : speed;
+}
+
+void Telemetry_SetRawDebug(uint8_t enable)
+{
+    if (enable)
+    {
+        s_raw_debug = 1;
+    }
+    else if (s_raw_debug)
+    {
+        uint32_t now = Usart3_Millis();
+        s_raw_debug = 0;
+        s_last_tick_ms = now;         /* 恢复正常遥测：重新对齐角度积分/周期帧时间，不补发积压帧 */
+        s_last_tx_ms = now;
+    }
+}
+
+void Telemetry_SetOccStream(uint8_t enable)
+{
+    if (enable)
+    {
+        s_occ_stream = 1;
+        s_last_occ_ms = Usart3_Millis() - 100U;
+    }
+    else if (s_occ_stream)
+    {
+        uint32_t now = Usart3_Millis();
+        s_occ_stream = 0;
+        s_last_tick_ms = now;
+        s_last_tx_ms = now;
+    }
+}
+
 void Telemetry_SetDistance(float cm)
 {
     s_dist = cm;
@@ -224,6 +268,35 @@ void Telemetry_Tick(void)
 {
     uint32_t now = Usart3_Millis();
     uint32_t dt  = now - s_last_tick_ms;
+
+    if (s_raw_debug) return;          /* 循迹调试：不输出普通 JSON，不累计转弯角度 */
+    if (s_occ_stream)
+    {
+        if ((uint32_t)(now - s_last_occ_ms) >= 100U)
+        {
+            s_last_occ_ms = now;
+            {
+                char b[96];
+                uint8_t n = 0;
+                n = put_str(b, n, "O,");
+                n = put_u32(b, n, now);
+                b[n++] = ',';
+                n = put_dist(b, n, s_dist);
+                b[n++] = ',';
+                b[n++] = (uint8_t)('0' + ((Left_Irobstacle_Get() == 0) ? 1 : 0));
+                b[n++] = ',';
+                b[n++] = (uint8_t)('0' + ((Right_Irobstacle_Get() == 0) ? 1 : 0));
+                b[n++] = ',';
+                b[n++] = (uint8_t)s_cmd;
+                b[n++] = ',';
+                n = put_u32(b, n, (uint32_t)s_speed);
+                b[n++] = '\n';
+                b[n] = '\0';
+                Usart3_Write(b);
+            }
+        }
+        return;
+    }
 
     /* ---- 1) 角度积分（只有转弯类指令累加） ---- */
     if (dt)
@@ -276,6 +349,7 @@ void Telemetry_ReportBattery(uint8_t level, float volts)
     char b[96];
     uint8_t n = 0;
 
+    if (s_raw_debug || s_occ_stream) return;
     n = put_head(b, n, Usart3_Millis());
     n = put_str(b, n, "\"e\":\"BATT\",\"level\":");
     n = put_u32(b, n, (uint32_t)level);
@@ -292,6 +366,7 @@ void Telemetry_ReportDistance(float cm)
     char b[72];
     uint8_t n = 0;
 
+    if (s_raw_debug || s_occ_stream) return;
     n = put_head(b, n, Usart3_Millis());
     n = put_str(b, n, "\"e\":\"DIST\",\"cm\":");
     n = put_dist(b, n, cm);
@@ -312,4 +387,5 @@ char Telemetry_GetAngleDir(void) { return turn_dir(s_cmd); }
 void Delay_1ms_Hook(void)
 {
     Telemetry_Tick();
+    BT_TrackDebugTick();             /* 调试模式在电机软启动/避障延时期间也保持 50 ms 采样 */
 }

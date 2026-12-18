@@ -1,6 +1,6 @@
-/* PC 回归（默认编译为双黑居中、双白丢线）：
- *   gcc -std=c11 -Wall -Wextra -Werror -Ilib/sensor tests/test_linetracker.c \
- *       lib/sensor/linetracker.c -o tests/test_linetracker.exe
+/* PC 回归：恢复不使用PID的50ms差速+原地转向版本。
+ * gcc -std=c11 -Wall -Wextra -Werror -Ilib/sensor tests/test_linetracker.c \
+ *     lib/sensor/linetracker.c -o tests/test_linetracker.exe
  */
 #include "linetracker.h"
 #include <assert.h>
@@ -11,151 +11,141 @@ static LineOutput_t step(uint8_t l, uint8_t r, uint32_t ms, uint8_t speed)
     return LineTracker_Update(l, r, ms, speed);
 }
 
+static void assert_forward(LineOutput_t o, uint8_t l, uint8_t r)
+{
+    assert(o.cmd == LINE_CMD_FORWARD);
+    assert(o.left_fwd == l && o.right_fwd == r);
+    assert(o.left_rev == 0 && o.right_rev == 0);
+}
+
 int main(void)
 {
     LineOutput_t o;
 
-    /* 11 是居中：一直直行，不进入丢线计时。 */
+    /* 11居中：50ms采样，稳定直行。 */
     LineTracker_Reset(1, 1);
-    assert(LineTracker_GetCenterMode() == 1);
-    for (uint32_t t = 0; t <= 2000; t += 50)
-    {
-        o = step(1, 1, t, 78);
-        assert(o.cmd == LINE_CMD_FORWARD && o.left_fwd == 78 && o.right_fwd == 78);
-    }
+    for (uint32_t t = 0; t <= 1000; t += 50)
+        assert_forward(step(1, 1, t, 50), 50, 50);
 
-    /* 固定 50ms 采样：两次采样之间即使输入变化也沿用上次输出，下一次采样才更新。 */
+    /* 固定50ms采样：不足50ms即使输入变了也保持上拍输出。 */
     LineTracker_Reset(1, 1);
-    o = step(1, 1, 100, 78);
-    assert(o.cmd == LINE_CMD_FORWARD);
-    o = step(1, 0, 149, 78);
-    assert(o.cmd == LINE_CMD_FORWARD && o.left_fwd == 78);
-    o = step(1, 0, 150, 78);
-    assert(o.cmd == LINE_CMD_STEER_LEFT && o.left_fwd == 51 && o.right_fwd == 100);
-    o = step(1, 1, 199, 78);
-    assert(o.cmd == LINE_CMD_STEER_LEFT);          /* 未到下一拍，保持旧输出 */
-    o = step(1, 1, 200, 78);
-    assert(o.cmd == LINE_CMD_FORWARD);             /* 新的采样点 */
-
-    /* 10：左侧有线，向左差速；同一侧持续到下一拍仍存在则升级原地左转。 */
-    LineTracker_Reset(1, 1);
-    o = step(1, 0, 0, 78);
-    assert(o.cmd == LINE_CMD_STEER_LEFT && o.left_fwd == 51 && o.right_fwd == 100);
+    o = step(1, 1, 100, 50);
+    assert_forward(o, 50, 50);
+    o = step(1, 0, 149, 50);
+    assert_forward(o, 50, 50);
+    o = step(1, 0, 150, 50);                     /* turn=17：内侧33、外侧67 */
+    assert(o.cmd == LINE_CMD_STEER_LEFT && o.left_fwd == 33 && o.right_fwd == 67);
     assert(o.left_rev == 0 && o.right_rev == 0);
     assert(LineTracker_GetLastDir() == -1);
-    o = step(1, 0, 50, 78);
-    assert(o.cmd == LINE_CMD_STEER_LEFT);
-    o = step(1, 0, 100, 78);
-    assert(o.cmd == LINE_CMD_PIVOT_LEFT && o.left_fwd == 0 && o.left_rev == 46);
-    assert(o.right_fwd == 46 && o.right_rev == 0);
-    o = step(1, 1, 150, 78);
-    assert(o.cmd == LINE_CMD_FORWARD);
-    assert(LineTracker_GetLastDir() == -1);        /* 居中11不覆盖方向记忆 */
+    o = step(1, 1, 199, 50);
+    assert(o.cmd == LINE_CMD_STEER_LEFT && o.left_fwd == 33 && o.right_fwd == 67);
+    o = step(1, 1, 200, 50);
+    assert_forward(o, 50, 50);
 
-    /* 01：右侧有线，向右差速并升级原地右转。 */
+    /* 10左侧有线：向左差速；第一拍差速，持续到下一拍仍同侧且累计>=80ms升级原地左转。 */
     LineTracker_Reset(1, 1);
-    o = step(0, 1, 0, 78);
-    assert(o.cmd == LINE_CMD_STEER_RIGHT && o.left_fwd == 100 && o.right_fwd == 51);
-    assert(LineTracker_GetLastDir() == 1);
-    o = step(0, 1, 50, 78);
-    assert(o.cmd == LINE_CMD_STEER_RIGHT);
-    o = step(0, 1, 100, 78);
-    assert(o.cmd == LINE_CMD_PIVOT_RIGHT && o.left_fwd == 46 && o.right_fwd == 0);
-    assert(o.right_rev == 46 && o.left_rev == 0);
-    o = step(1, 1, 150, 78);
-    assert(o.cmd == LINE_CMD_FORWARD);
+    o = step(1, 0, 0, 50);
+    assert(o.cmd == LINE_CMD_STEER_LEFT && o.left_fwd == 33 && o.right_fwd == 67);
+    o = step(1, 0, 50, 50);
+    assert(o.cmd == LINE_CMD_STEER_LEFT && o.left_fwd == 33 && o.right_fwd == 67);
+    o = step(1, 0, 100, 50);
+    assert(o.cmd == LINE_CMD_PIVOT_LEFT);
+    assert(o.left_fwd == 0 && o.left_rev == 30 && o.right_fwd == 30 && o.right_rev == 0);
+    o = step(1, 1, 150, 50);
+    assert_forward(o, 50, 50);
+    assert(LineTracker_GetLastDir() == -1);      /* 11居中保留方向记忆 */
 
-    /* 最近方向=右：右侧 01 之后经过 11，记忆不能被 11 覆盖。
-       00 首次采样 t=150 起计时；300ms 内保持直行；满 300ms 原地右转。 */
+    /* 01右侧有线：镜像向右差速，持续后直接原地右转（不做PID缓冲）。 */
     LineTracker_Reset(1, 1);
-    o = step(0, 1, 0, 78);
-    assert(o.cmd == LINE_CMD_STEER_RIGHT);
-    o = step(1, 1, 50, 78);
-    assert(o.cmd == LINE_CMD_FORWARD);
-    o = step(0, 0, 100, 78);
-    assert(o.cmd == LINE_CMD_FORWARD);             /* 00 起计，仍直行 */
-    for (uint32_t t = 150; t < 400; t += 50)
-    {
-        o = step(0, 0, t, 78);
-        assert(o.cmd == LINE_CMD_FORWARD);         /* 未满 300ms */
-    }
-    o = step(0, 0, 400, 78);
-    assert(o.cmd == LINE_CMD_PIVOT_RIGHT && o.left_fwd == 46);
-    assert(o.right_fwd == 0 && o.right_rev == 46);
+    o = step(0, 1, 0, 50);
+    assert(o.cmd == LINE_CMD_STEER_RIGHT && o.left_fwd == 67 && o.right_fwd == 33);
+    assert(o.left_rev == 0 && o.right_rev == 0 && LineTracker_GetLastDir() == 1);
+    o = step(0, 1, 50, 50);
+    assert(o.cmd == LINE_CMD_STEER_RIGHT && o.left_fwd == 67 && o.right_fwd == 33);
+    o = step(0, 1, 100, 50);
+    assert(o.cmd == LINE_CMD_PIVOT_RIGHT);
+    assert(o.left_fwd == 30 && o.left_rev == 0 && o.right_fwd == 0 && o.right_rev == 30);
+    o = step(1, 1, 150, 50);
+    assert_forward(o, 50, 50);
 
-    /* 同一方向持续找回：经过原来会反向的 900ms 后仍向右，不左右交替。 */
-    for (uint32_t t = 450; t <= 3050; t += 50)
-    {
-        o = step(0, 0, t, 78);
-        assert(o.cmd == LINE_CMD_PIVOT_RIGHT);
-    }
-    /* t=3050 仍在 3000ms 总时限内；t=3100 距开始丢线 t=100 正好 3000ms，停车。 */
-    o = step(0, 0, 3100, 78);
-    assert(o.cmd == LINE_CMD_STOP && o.left_fwd == 0 && o.right_fwd == 0);
-    o = step(0, 0, 3150, 78);
-    assert(o.cmd == LINE_CMD_STOP);
-
-    /* 最近方向=左：10 之后即使经过 11，丢线后向左原地找回。 */
+    /* 中途换边：连续同侧计时从头开始，不同侧仍先差速。 */
     LineTracker_Reset(1, 1);
-    (void)step(1, 0, 0, 78);
-    (void)step(1, 1, 50, 78);
-    o = step(0, 0, 100, 78);                       /* 丢线起点 */
-    assert(o.cmd == LINE_CMD_FORWARD);
-    o = step(0, 0, 350, 78);                       /* 已过 250ms */
-    assert(o.cmd == LINE_CMD_FORWARD);
-    o = step(0, 0, 400, 78);                       /* 满 300ms */
-    assert(o.cmd == LINE_CMD_PIVOT_LEFT && o.left_rev == 46 && o.right_fwd == 46);
-    o = step(0, 0, 450, 78);
+    (void)step(0, 1, 0, 50);
+    (void)step(0, 1, 50, 50);
+    o = step(1, 0, 100, 50);
+    assert(o.cmd == LINE_CMD_STEER_LEFT && o.left_fwd == 33 && o.right_fwd == 67);
+    o = step(1, 0, 150, 50);
+    assert(o.cmd == LINE_CMD_STEER_LEFT && o.left_fwd == 33 && o.right_fwd == 67);
+    o = step(1, 0, 200, 50);
     assert(o.cmd == LINE_CMD_PIVOT_LEFT);
 
-    /* 找回途中重新检测到 11、10 或 01 都立即退出找回。 */
-    o = step(1, 1, 500, 78);
-    assert(o.cmd == LINE_CMD_FORWARD);
-    o = step(0, 0, 550, 78);
-    assert(o.cmd == LINE_CMD_FORWARD);             /* 新的一轮丢线计时 */
-    o = step(0, 0, 850, 78);
-    assert(o.cmd == LINE_CMD_PIVOT_LEFT);          /* 仍记得左 */
-    o = step(1, 0, 900, 78);
-    assert(o.cmd == LINE_CMD_STEER_LEFT);          /* 单侧有线即接管 */
-    o = step(0, 0, 950, 78);
-    assert(o.cmd == LINE_CMD_FORWARD);             /* 重新计时，不是一丢就转 */
-
-    /* 丢线时间未满 300ms 时重新捕获，计时清零。 */
+    /* 丢线：先直行计时，连续00满300ms才沿最近方向原地找回，不再正反转交替。 */
     LineTracker_Reset(1, 1);
-    (void)step(0, 0, 0, 78);                       /* 第 1 次 00 */
-    for (uint32_t t = 50; t <= 250; t += 50)
-    {
-        o = step(0, 0, t, 78);
-        assert(o.cmd == LINE_CMD_FORWARD);
-    }
-    o = step(0, 1, 300, 78);                       /* 重新找到线，记右 */
-    assert(o.cmd == LINE_CMD_STEER_RIGHT);
-    o = step(0, 0, 350, 78);                       /* 新丢线起点 */
-    assert(o.cmd == LINE_CMD_FORWARD);
-    o = step(0, 0, 650, 78);                       /* 距新起点正好 300ms */
+    (void)step(1, 1, 0, 50);
+    o = step(0, 1, 50, 50);
+    assert(o.cmd == LINE_CMD_STEER_RIGHT && o.left_fwd == 67 && o.right_fwd == 33);
+    o = step(1, 1, 100, 50);
+    assert_forward(o, 50, 50);
+    for (uint32_t t = 150; t < 450; t += 50)
+        assert_forward(step(0, 0, t, 50), 50, 50); /* t=150丢线起点，未满300ms直行 */
+    o = step(0, 0, 450, 50);
+    assert(o.cmd == LINE_CMD_PIVOT_RIGHT && o.left_fwd == 30 && o.right_rev == 30);
+    for (uint32_t t = 500; t < 3150; t += 50)
+        assert(step(0, 0, t, 50).cmd == LINE_CMD_PIVOT_RIGHT);
+    o = step(0, 0, 3150, 50);
+    assert(o.cmd == LINE_CMD_STOP && o.left_fwd == 0 && o.right_fwd == 0);
+
+    /* 最近方向=左：10之后经过11，记忆仍为左；重新捕获非00立即退出。 */
+    LineTracker_Reset(1, 1);
+    (void)step(1, 0, 0, 50);
+    (void)step(1, 1, 50, 50);
+    for (uint32_t t = 100; t < 400; t += 50)
+        assert_forward(step(0, 0, t, 50), 50, 50); /* t=100丢线起点 */
+    o = step(0, 0, 400, 50);
+    assert(o.cmd == LINE_CMD_PIVOT_LEFT && o.left_rev == 30 && o.right_fwd == 30);
+    o = step(1, 1, 450, 50);
+    assert_forward(o, 50, 50);
+    for (uint32_t t = 500; t < 800; t += 50)
+        assert_forward(step(0, 0, t, 50), 50, 50); /* t=500重新丢线计时 */
+    o = step(0, 0, 800, 50);
+    assert(o.cmd == LINE_CMD_PIVOT_LEFT);
+    o = step(1, 0, 850, 50);
+    assert(o.cmd == LINE_CMD_STEER_LEFT && o.left_fwd == 33 && o.right_fwd == 67);
+    o = step(0, 0, 900, 50);
+    assert_forward(o, 50, 50);                     /* 重新计时 */
+
+    /* 新丢线未满300ms找到线：计时清零。 */
+    LineTracker_Reset(1, 1);
+    for (uint32_t t = 0; t < 300; t += 50)
+        assert_forward(step(0, 0, t, 50), 50, 50);
+    o = step(0, 1, 300, 50);
+    assert(o.cmd == LINE_CMD_STEER_RIGHT && o.left_fwd == 67 && o.right_fwd == 33);
+    o = step(0, 0, 350, 50);
+    assert_forward(o, 50, 50);
+    for (uint32_t t = 400; t < 650; t += 50)
+        assert_forward(step(0, 0, t, 50), 50, 50);
+    o = step(0, 0, 650, 50);
     assert(o.cmd == LINE_CMD_PIVOT_RIGHT);
 
-    /* 从未出现单侧压线：没有方向记忆，默认向右找回。 */
+    /* 从未单侧压线：没有方向记忆，默认右找回。 */
     LineTracker_Reset(1, 1);
-    for (uint32_t t = 0; t <= 250; t += 50)
-    {
-        o = step(0, 0, t, 78);
-        assert(o.cmd == LINE_CMD_FORWARD);
-    }
-    o = step(0, 0, 300, 78);
+    for (uint32_t t = 0; t < 300; t += 50)
+        assert_forward(step(0, 0, t, 50), 50, 50);
+    o = step(0, 0, 300, 50);
     assert(o.cmd == LINE_CMD_PIVOT_RIGHT);
 
-    /* 停车再启动：上一轮的方向、找回状态、采样时刻全部清除。 */
+    /* 停车再启动：清空方向、50ms节拍、丢线计时和硬转状态。 */
     LineTracker_Reset(1, 1);
-    (void)step(0, 1, 0, 78);
+    for (uint32_t t = 0; t <= 200; t += 50)
+        (void)step(0, 1, t, 50);
     LineTracker_Reset(1, 1);
-    o = step(1, 1, 10, 78);                        /* 复位后首个新采样立即生效 */
-    assert(o.cmd == LINE_CMD_FORWARD);
-    o = step(0, 0, 60, 78);
-    assert(o.cmd == LINE_CMD_FORWARD);
-    o = step(0, 0, 360, 78);
-    assert(o.cmd == LINE_CMD_PIVOT_RIGHT);         /* 旧左/右记忆未残留，走默认右 */
+    assert(LineTracker_GetLastDir() == 0);
+    assert_forward(step(1, 1, 10, 50), 50, 50);
+    for (uint32_t t = 60; t < 360; t += 50)
+        assert_forward(step(0, 0, t, 50), 50, 50);
+    o = step(0, 0, 360, 50);                       /* 新丢线起点t=60，满300ms */
+    assert(o.cmd == LINE_CMD_PIVOT_RIGHT);         /* 旧方向未残留，默认右 */
 
-    puts("linetracker tests: PASS");
+    puts("linetracker rollback tests: PASS");
     return 0;
 }

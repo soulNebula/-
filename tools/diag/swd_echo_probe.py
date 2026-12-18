@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""经 ST-Link SWD 在板子待机时运行纯 SRAM 探测例程，直接观测 PA0(TRIG)/PA1(ECHO)。
+"""经 ST-Link SWD 在板子待机时运行纯 SRAM 探测例程，直接观测 PB5(TRIG)/PC14(ECHO)。
 
 不写 Flash、不调用固件函数、不启动电机。例程执行完回到 BKPT，主机读取结果后还原寄存器与临时 RAM。
 默认使用内嵌的探测二进制（由 swd_echo_probe.c 按下方编译参数生成）；
@@ -37,7 +37,7 @@ BASE = 64
 REGS = ["r0", "r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10", "r11", "r12",
         "sp", "lr", "pc", "xpsr", "primask", "basepri", "faultmask", "control"]
 DEFAULT_STUB_B64 = (
-    "ACAt6fBPfkt+SoewQ/gEC5NC+9F8SgAk0vgAOE/wAQkBk9L4DDikRgKTT/CAQ9P4KBQmRgOR0/gsFKNGBJHS+AAYpkYh8P8BQfCDAcL4ABjS+AwYoEYh8AIBwvgMGE/0gDHC+BAYRyHD+AAEw/goFE/2/3HD+CwUw/gUlMP4JATD+ACU0/gkFGBI0vgIGHUcAWAR8AIBHL8uRgEh0/gkpML4EJjT+CRUpesKBa2yEy342dP4JFTS+Ah4BZXS+AxYR2CFYAWdB/ABB6XrCgWtssVgT/SANcL4EFjS+AhYu0TFYdP4JHTS+AhYrQcH1EfyL1rT+CRU7RutslVF89nS+Aio0/gkVBrwAg+l6wcFrbIFYW/Q0/gkdAjxAQjS+AhYrQcH1U72XyrT+CRU7RutslVF89nT+CRU7RutskVh0vgIWK0HWb9B8AwBDvEBDkHwJAEBNIFh0/gkVE72XyfT+CQUSRuJsrlC99kpSSAwiEKL0U/wICInScL4ABQKIcL4BBQhScL4CITC+AzkwvgQtML4FMTC+BhEwvgcZNH4AAjC+CAE0fgMCML4JATR+AgYwvgoFNP4ABTC+CwU0/goFML4MBTT+CwUwvg0FNP4JDSbssL4ODQBm8L4PDQCm8L4QDQDm8L4RDQEm8L4SDQHsL3o8I9B8BABDPEBDKrnAL8AJAAgACgAIAAAAUAAJQAgQCYAIMClEFo="
+    "ACAt6fBPjEuMSomwQ/gEC5NC+9GKTItK1PgAPAAlAZPU+Aw8rEYCk1NoL0YDk9NorkYEk0/wgEPT+CgUq0YFkdP4LBSoRgaR1PgAHCH0cAFB9EARxPgAHE/0ABHE+BAcUWgh8HBhQfAAYVFg0Wgh9IBB0WBHIcP4AATD+CgUT/b/ccP4LBQBIcP4FBTD+CQEw/gAFNP4JBRrSJFofhwBYBH0gEEYvzdGT/AgBhi/ASHT+CSkxPgQbNP4JGSm6woGtrITLvjZ0/gkZNT4CJwHltT4DGzA+ASQhmAHnhnwIA+m6woGtrLGYE/0ABbE+BBs1PgIbBi/DvEBDsZh0/gklJZodgQI1EfyL1rT+CRkpusJBrayVkXz2dL4CKDT+CRkGvSAT6brCQa2sgZhftDT+CSUCPEBCJZodgQI1U72XyrT+CRkpusJBrayVkXz2dP4JGSm6wkGtrJGYZZodgRZv0HwDAEL8QELQfAkAQE1gWHT+CRkTvZfKdP4JBSJG4mySUX32TFJIDCIQobRT/AgIS9IwfgABAogwfgEBChIwfgIhMH4DLTB+BDkwfgUxMH4GFTB+Bx00PgATMH4IETQ+AxMwfgkRND4CAzB+CgE0/gABMH4LATT+CgEwfgwBNP4LATB+DQE0/gkNJuywfg4NAGbwfg8NAKbwfhANAWbwfhENAabwfhINFNowfhMNJNowfhQNNNowfhUNAObwfhYNASbwfhcNAmwvejwj0HwEAEM8QEMm+cAvwAkACAAKAAgAAABQAAQAUAAJQAgQCYAIMClEFo="
 )
 
 
@@ -99,10 +99,10 @@ def main() -> int:
                     n = w[1]
                     print("尝试次数=%u  TRIG 高电平回读成功=%u  ECHO 上升沿=%u  下降沿=%u" % (n, w[4], w[2], w[3]))
                     print("ECHO 上升沿超时=%u  下降沿超时=%u  触发前 ECHO 已高=%u" % (w[5], w[6], w[7]))
-                    print("结束寄存器: GPIOA_CRL=%08X ODR=%08X IDR=%08X TIM3_CR1=%08X PSC=%u ARR=%u" %
-                          (w[8], w[9], w[10], w[11], w[12] & 0xFFFF, w[13] & 0xFFFF))
-                    print("原寄存器:   GPIOA_CRL=%08X ODR=%08X PSC=%u ARR=%u" % (w[15], w[16], w[17] & 0xFFFF, w[18] & 0xFFFF))
-                    print(" #  trig前IDR  高时IDR/ODR  触发脉宽us  TRIG后IDR  上升等待us  ECHO高宽us  flags")
+                    print("结束寄存器: GPIOB_CRL=%08X ODR=%08X IDR=%08X GPIOC_CRH=%08X IDR=%08X TIM3_CR1=%08X PSC=%u ARR=%u" %
+                          (w[8], w[9], w[10], w[19], w[20], w[11], w[12] & 0xFFFF, w[13] & 0xFFFF))
+                    print("原寄存器:   GPIOB_CRL=%08X ODR=%08X GPIOC_CRH=%08X ODR=%08X PSC=%u ARR=%u" % (w[15], w[16], w[22], w[23], w[17] & 0xFFFF, w[18] & 0xFFFF))
+                    print(" #  trig前GPIOC_IDR 高时GPIOB_IDR/ODR 触发脉宽us TRIG后GPIOB_IDR 上升等待us ECHO高宽us flags")
                     for i in range(n):
                         b = BASE + i * STRIDE
                         fl = w[b + 6]

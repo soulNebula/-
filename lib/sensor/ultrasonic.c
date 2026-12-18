@@ -26,16 +26,16 @@ void Ultrasonic_Init(void)
 {
 		GPIO_InitTypeDef GPIO_InitStructure;
 
-		RCC_APB2PeriphClockCmd (ULTRASONIC_GPIO_CLK, ENABLE );			// 打开连接 超声波传感器 的单片机引脚端口时钟
+		RCC_APB2PeriphClockCmd (ULTRASONIC_TRIG_GPIO_CLK | ULTRASONIC_ECHO_GPIO_CLK, ENABLE );	// 打开 GPIOB / GPIOC 时钟
 		GPIO_InitStructure.GPIO_Pin = ULTRASONIC_TRIG_GPIO_PIN;			// 配置连接 传感器TRIG 的单片机引脚模式
 		GPIO_InitStructure.GPIO_Mode = GPIO_Mode_Out_PP;						// 设置为推挽输出
 		GPIO_InitStructure.GPIO_Speed = GPIO_Speed_50MHz;					// 输出速度 50 MHz
-		GPIO_Init(ULTRASONIC_GPIO_PORT, &GPIO_InitStructure);				// 初始化
+		GPIO_Init(ULTRASONIC_TRIG_GPIO_PORT, &GPIO_InitStructure);			// PB5 = TRIG
 		TRIG_Send = 0;													// 空闲时 TRIG 保持低电平
 
 		GPIO_InitStructure.GPIO_Pin = ULTRASONIC_ECHO_GPIO_PIN;			// 配置连接 传感器ECHO 的单片机引脚模式
 		GPIO_InitStructure.GPIO_Mode = GPIO_Mode_IPD;						// 下拉输入：模块没接时稳定读到低电平
-		GPIO_Init(ULTRASONIC_GPIO_PORT, &GPIO_InitStructure);				// 初始化
+		GPIO_Init(ULTRASONIC_ECHO_GPIO_PORT, &GPIO_InitStructure);			// PC14 = ECHO（经分压）
 
 		TIM3_Init_Us();												// ECHO 脉宽计时用 TIM3（TIM4 已给电机 PWM）
 		s_have_last_trigger = 0;

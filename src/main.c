@@ -12,7 +12,7 @@
 #include "battery.h"                     // 电池电压检测（PA5 分压）
 #include "Irtracking.h"                  // 红外循迹（PB12/PB13）
 #include "linetracker.h"                 // 两路循迹状态机（居中识别/差速/急弯/丢线）
-#include "detour.h"                      // 超声波逼近监测与45°绕行规划
+#include "detour.h"                      // T1仅循迹的前方障碍绕行监测/路径规划
 #include "lightsensor.h"                 // 光敏 AO（PA4 / ADC1_IN4）
 #include "carstate.h"                    // 整车状态快照（Car_GetState）
 #include "telemetry.h"                  // 蓝牙遥测（距离/速度/指令/避障/角度）
@@ -59,17 +59,24 @@ CarState_t Car_GetState(void)
 #define OBST_SAMPLE_MS   4              // 每次采样间隔
 #define BEEP_ON_OBSTACLE 1              // 1 = 遇障蜂鸣器短鸣（替代语音播报，不依赖平台配置）
 
-// 超声波
-#define DIST_STOP_CM     15.0f          // 小于 15cm：急停
-#define DIST_SLOW_CM     30.0f          // 15~30cm：降速
+// 超声波：现在专测正前方。<=25cm 停车/后退/执行原避障流程；26~30cm 提前降速。
+#define DIST_STOP_CM     25.0f          // 正前方 <=25cm：停车、后退并按原流程避障
+#define DIST_SLOW_CM     30.0f          // <=30cm：降速
 #define DIST_SLOW_SCALE  50             // 降速时的速度百分比（%）
 #define ULTRASONIC_RUN_PERIOD_MS   50U   // 寻迹监测每50ms请求一次；HC-SR04驱动保证相邻触发>=65ms
 #define ULTRASONIC_IDLE_PERIOD_MS  200U  // 待机时也周期刷新距离，避免遥测/App 一直显示 -1
+#define ULTRASONIC_CACHE_HOLD_MS   600U  // 偶发丢回波最多沿用上次有效距离600ms，持续无回波仍如实上报-1
 
 // GPIO_Pin_15开始按键
 static volatile uint8_t g_stop_request = 0;  // 停车0
 static uint8_t g_speed_scale = 100;          // 速度百分比
-static DetourMonitor_t g_detour_monitor;     // 循迹中超声波逼近监测（不阻塞）
+static DetourMonitor_t g_detour_monitor;     // T1：超声逼近监测（不阻塞）
+
+// 左右红外现在安装在前方偏左/偏右45°：只做小角度避让，不再执行旧的倒车大转向。
+// 两轮都保持前进；外侧 48%、内侧 20%（底层最低占空比保护会抬到约40%）。
+// 例如左侧发现障碍 -> 向右避让：左轮48%、右轮约40%，整体比正常循迹50%/46%慢。
+#define SIDE_AVOID_OUTER_DUTY   48U
+#define SIDE_AVOID_INNER_DUTY   20U
 
 // Check_Stop_Key()停车
 static void Check_Stop_Key(void)
@@ -90,7 +97,7 @@ static void Update_Speed_Scale(float d)
 {
 	if (d < 0.0f)
 		g_speed_scale = 100;
-	else if (d < DIST_STOP_CM)
+	else if (d <= DIST_STOP_CM)
 		g_speed_scale = 0;
 	else if (d <= DIST_SLOW_CM)
 		g_speed_scale = DIST_SLOW_SCALE;
@@ -132,21 +139,14 @@ static void Robot_LineTrack(uint8_t spd)
 }
 #endif
 
-/* ======================= 循迹中超声波绕行 =======================
- *
- * 主循环把每次测距结果交给 DetourMonitor_Update()（lib/nav/detour.c）：
- *   - 有效距离 <50cm：开始计时并点亮蜂鸣器；
- *   - 每次比上次更近（超过0.3cm噪声容限）累计逼近趋势；
- *   - 到 <=30cm：先按降低后的占空比行驶，延时10ms后重新测一次 car_dist；
- *   - 以 car_dist 计算开环运动时间，执行五段“斜进-直行-斜回”绕行。
- *
- * 路径（side=+1 向右，-1 向左；每段转角45°）：
- *   转 side → 直行 0.5D → 转 -side → 直行 1.0D
- *            → 转 -side → 直行 0.5D → 转 side → 回正
- * 对右绕：右、左、左、右；左绕镜像是左、右、右、左。
- * 三段路程合计 2D，向前净位移约 1.707D，最后回到原车道方向。
- *
- * 本车没有编码器/陀螺仪：距离与45°都只能按标定速度换算成开环时间。
+/* ======================= T1仅循迹：超声监测+五段式绕行 =======================
+ * 仅循迹(T1)不再执行 <=25cm 的旧式急退；改为：
+ *   <50cm记录计时并蜂鸣 -> 距离连续下降 -> <=30cm减速并实测car_dist ->
+ *   向最近一次循迹偏侧方向(右偏即右绕，左偏即左绕，无记忆默认右)：
+ *     转45° → 直行0.5D → 反打回正 → 直行1.0D → 再转45° → 直行0.5D → 回正。
+ * 三段前进路程合计2D；D取自绕行前重新测得的car_dist。
+ * 转向/直行时间由detour.h的标定参数换算（无编码器/陀螺仪，开环时间控制）。
+ * T0仅避障、T2循迹+避障仍保留原正前方<=25cm停车后退流程。
  */
 #define DETOUR_DEFAULT_DIR  1
 
@@ -174,13 +174,11 @@ static uint8_t Detour_Pivot45(int8_t side, uint32_t ms)
 {
 	if (side < 0)
 	{
-		/* 左轮反转、右轮正转：原地左转 */
 		robot_speed(0, DETOUR_TURN_DUTY, DETOUR_TURN_DUTY, 0);
 		Telemetry_SetMotion('X', DETOUR_TURN_DUTY);
 	}
 	else
 	{
-		/* 左轮正转、右轮反转：原地右转 */
 		robot_speed(DETOUR_TURN_DUTY, 0, 0, DETOUR_TURN_DUTY);
 		Telemetry_SetMotion('Y', DETOUR_TURN_DUTY);
 	}
@@ -193,13 +191,12 @@ static void Robot_UltrasonicDetour(int8_t side, float fallback_dist)
 	float car_dist;
 	uint8_t ok;
 
-	/* 已进入 <=30cm：先降速直行，作为转向前最后10ms的缓冲。 */
 	Beep_On();
+	/* <=30cm：先降速直行，延时10ms后在旋转前重新测一次car_dist。 */
 	robot_speed(DETOUR_DRIVE_DUTY, 0, DETOUR_DRIVE_DUTY, 0);
 	Telemetry_SetMotion('F', DETOUR_DRIVE_DUTY);
 	if (!Detour_WaitMs(10U)) goto detour_stop;
 
-	/* 旋转前重新实测一次；回波失败才退回触发本次绕行的有效距离。 */
 	car_dist = Ultrasonic_TryGetLength();
 	if (car_dist > 0.0f)
 	{
@@ -223,25 +220,27 @@ static void Robot_UltrasonicDetour(int8_t side, float fallback_dist)
 	       (unsigned long)plan.turn_ms, (unsigned long)plan.half_ms,
 	       (unsigned long)plan.full_ms);
 
-	/* 右绕：R,L,L,R；左绕：L,R,R,L。side 为第一次方向，后三次依次 -side,-side,side。 */
-	ok = Detour_Pivot45(plan.turn_dir[0], plan.turn_ms);      /* 1. 向避让侧转45° */
-	if (ok) ok = Detour_Drive(plan.half_ms);                  /* 2. 斜进 0.5D */
-	if (ok) ok = Detour_Pivot45(plan.turn_dir[1], plan.turn_ms); /* 3. 反打45°，回正车身 */
-	if (ok) ok = Detour_Drive(plan.full_ms);                  /* 4. 骑在偏移线上直行 1.0D */
-	if (ok) ok = Detour_Pivot45(plan.turn_dir[2], plan.turn_ms); /* 5. 再向回线侧转45° */
-	if (ok) ok = Detour_Drive(plan.half_ms);                  /* 6. 斜回 0.5D */
-	if (ok) (void)Detour_Pivot45(plan.turn_dir[3], plan.turn_ms); /* 7. 反向回正45°，完成绕行 */
+	ok = Detour_Pivot45(plan.turn_dir[0], plan.turn_ms);
+	if (ok) ok = Detour_Drive(plan.half_ms);
+	if (ok) ok = Detour_Pivot45(plan.turn_dir[1], plan.turn_ms);
+	if (ok) ok = Detour_Drive(plan.full_ms);
+	if (ok) ok = Detour_Pivot45(plan.turn_dir[2], plan.turn_ms);
+	if (ok) ok = Detour_Drive(plan.half_ms);
+	if (ok) (void)Detour_Pivot45(plan.turn_dir[3], plan.turn_ms);
 
 detour_stop:
 	robot_speed(0, 0, 0, 0);
 	Telemetry_SetMotion('S', 0);
 	Beep_Off();
-	LineTracker_Reset(Left_Irtracking_Get(), Right_Irtracking_Get());
-	Update_Speed_Scale(-1.0f);       /* 绕行完清掉减速比例，循迹从正常速度重新开始 */
+#if TRACK_ENABLE
+	Track_StateReset();
+#endif
+	Update_Speed_Scale(-1.0f);
 }
 
-/* 带滤波的避障判定：连续采样，多数命中才认。
- * 输出 *pL/*pR：1 = 无障碍，0 = 有障碍；返回值 1 = 至少一侧有障碍。 */
+/* 红外侧向避障滤波：连续采样，多数命中才认。
+ * 现在 PA11/PA12 的两个探头朝向车头左前45°/右前45°，不是正前方。
+ * 输出 pL / pR：1 = 无障碍，0 = 有障碍；返回值 1 = 至少一侧有障碍。 */
 static uint8_t Obstacle_Scan(uint8_t *pL, uint8_t *pR)
 {
 	uint8_t i, lh = 0, rh = 0;
@@ -258,10 +257,10 @@ static uint8_t Obstacle_Scan(uint8_t *pL, uint8_t *pR)
 	return (uint8_t)((*pL == 0 || *pR == 0) ? 1 : 0);
 }
 
-// 红外避障处理函数(1: 无障碍 , 0: 有障碍)
-void Robot_Avoidance(void)
+/* 正前方超声波触发后的原红外避障动作：
+ * 蜂鸣提示 -> 刹车 -> 后退 BACK_TIME -> 若侧面红外仍压着障碍，再右旋直到脱离。 */
+static void Robot_FrontAvoidance(void)
 {
-	uint8_t L, R;
 	uint16_t guard;                      	// 原地旋转步数计数器
 
 	Check_Stop_Key();
@@ -272,41 +271,7 @@ void Robot_Avoidance(void)
 		return;
 	}
 
-	if (!Obstacle_Scan(&L, &R))            // 滤波后判定：多数采样都无遮挡才走
-	{
-		uint8_t spd;
-		if (g_speed_scale == 0)          // 超声波 < 15cm：急停
-		{
-			makerobo_brake(0);
-			Telemetry_SetMotion('S', 0);
-			return;
-		}
-		spd = (uint8_t)((AVOID_SPEED * g_speed_scale) / 100);	// 占空比的计算
-		if (spd < 20) spd = 20;
-
-// 循迹函数被调用（自动范围由蓝牙 T0/T1/T2 决定：T0 仅避障不走这里）
-#if TRACK_ENABLE
-		if (BT_GetAutoScope() == 0)
-		{
-			makerobo_run(spd, 0);
-			Telemetry_SetMotion('F', spd);
-		}
-		else
-		{
-			/* 循迹单独降速（相对避障全速），但仍受超声波距离分级约束 */
-			uint8_t t_spd = (uint8_t)((AVOID_SPEED * g_speed_scale * TRACK_SPEED_SCALE) / 10000);
-			if (t_spd < 20) t_spd = 20;
-			Robot_LineTrack(t_spd);
-		}
-#else
-		makerobo_run(spd, 0);
-		Telemetry_SetMotion('F', spd);
-#endif
-		return;
-	}
-
-	// 's'刹车	'B'后腿
-	// 以下为检测到障碍物逻辑(左或右至少一侧有障碍时的处理逻辑) 
+	/* ---- 以下沿用之前红外触发障碍物时的停车/蜂鸣/后退/旋转流程 ---- */
 	Telemetry_SetMotion('S', 0);
 #if BEEP_ON_OBSTACLE
 	Beep_On();                   // 遇障短鸣一声（模块平台没配播报词条时用它提示）
@@ -337,6 +302,88 @@ void Robot_Avoidance(void)
 	}
 	Telemetry_SetMotion('S', 0);
 	makerobo_brake(100);
+	Beep_Off();
+
+	/* 急停流程结束：清掉循迹中断前的旧方向和计时，下一步重新采样。 */
+#if TRACK_ENABLE
+	Track_StateReset();
+#endif
+	Update_Speed_Scale(-1.0f);
+}
+
+/* 左右45°红外的小角度减速避让。返回1表示本拍已接管电机，返回0表示两侧均无障碍。 */
+static uint8_t Robot_SideAvoid_Step(void)
+{
+	uint8_t L, R;
+
+	(void)Obstacle_Scan(&L, &R);           // L/R: 0=该侧发现障碍，1=该侧无遮挡
+
+	if (L == 0 && R == 0)
+	{
+		/* 两侧同时有障碍，方向冲突：停止，不朝任意一侧硬转。 */
+		robot_speed(0, 0, 0, 0);
+		Telemetry_SetMotion('S', 0);
+		return 1;
+	}
+	if (L == 0)
+	{
+		/* 左侧红外发现障碍 -> 向右避让，两轮都前进、整体低于原循迹速度 */
+		robot_speed(SIDE_AVOID_OUTER_DUTY, 0, SIDE_AVOID_INNER_DUTY, 0);
+		Telemetry_SetMotion('R', SIDE_AVOID_OUTER_DUTY);
+		return 1;
+	}
+	if (R == 0)
+	{
+		/* 右侧红外发现障碍 -> 向左避让 */
+		robot_speed(SIDE_AVOID_INNER_DUTY, 0, SIDE_AVOID_OUTER_DUTY, 0);
+		Telemetry_SetMotion('L', SIDE_AVOID_OUTER_DUTY);
+		return 1;
+	}
+	return 0;
+}
+
+// 自动模式（T0/T2）的避障入口：先看左右红外，再前进或循迹。
+// 正前方超声波的 <=25cm 停车/后退由主循环测距后优先调用 Robot_FrontAvoidance()。
+void Robot_Avoidance(void)
+{
+	Check_Stop_Key();
+	if (g_stop_request)
+	{
+		makerobo_brake(0);
+		Telemetry_SetMotion('S', 0);
+		return;
+	}
+
+	if (Robot_SideAvoid_Step()) return;
+
+	/* 两侧均无障碍，才允许正常前进/循迹。 */
+	if (g_speed_scale == 0)
+	{
+		makerobo_brake(0);
+		Telemetry_SetMotion('S', 0);
+		return;
+	}
+	{
+		uint8_t spd = (uint8_t)((AVOID_SPEED * g_speed_scale) / 100);
+		if (spd < 20) spd = 20;
+
+#if TRACK_ENABLE
+		if (BT_GetAutoScope() == 0)
+		{
+			makerobo_run(spd, 0);
+			Telemetry_SetMotion('F', spd);
+		}
+		else
+		{
+			uint8_t t_spd = (uint8_t)((AVOID_SPEED * g_speed_scale * TRACK_SPEED_SCALE) / 10000);
+			if (t_spd < 20) t_spd = 20;
+			Robot_LineTrack(t_spd);
+		}
+#else
+		makerobo_run(spd, 0);
+		Telemetry_SetMotion('F', spd);
+#endif
+	}
 }
 
 // 自动灯光: 300ms 读一次光敏, 暗 -> 开灯, 亮 -> 关灯
@@ -365,12 +412,24 @@ static void AutoLight_Update(void)
 }
 
 // 超声波模块, 返回 -1 表示 ECHO 超时
+static uint32_t s_last_valid_range_ms;   // 最近一次有效回波的时间（用于有界缓存，防止故障时显示旧值）
+
+static void ultrasonic_report_stale_if_needed(void)
+{
+	if ((uint32_t)(Usart3_Millis() - s_last_valid_range_ms) >= ULTRASONIC_CACHE_HOLD_MS)
+	{
+		Telemetry_SetDistance(-1.0f);
+		Voice_SetDistance(-1.0f);
+	}
+}
+
 void ultrasonic(void)
 {
 	// distance超声波距离
 	float distance = UltrasonicGetLength();
 	Telemetry_SetDistance(distance);     // 输出超声波距离
 	Voice_SetDistance(distance);         // 语音查询距离时用这个值
+	if (distance >= 0.0f) s_last_valid_range_ms = Usart3_Millis();
 	Update_Speed_Scale(distance);
 	if (distance < 0.0f)
 		printf("ultrasonic: timeout\r\n");
@@ -379,24 +438,48 @@ void ultrasonic(void)
 }
 
 /* 寻迹中的实时测距：只触发一次，不用重试阻塞控制节拍。
-   无效回波保留上一次距离分级，避免偶发超时让车反而突然提速。 */
+   原始结果（含 -1 超时）返回给避障监测器；只有有效回波才覆盖遥测/语音缓存，
+   避免单次丢回波让 App 显示“无回波”，也避免偶发超时让车反而突然提速。 */
 static float ultrasonic_tracking_once(void)
 {
 	float distance = Ultrasonic_TryGetLength();
-	Telemetry_SetDistance(distance);
-	Voice_SetDistance(distance);
-	if (distance >= 0.0f) Update_Speed_Scale(distance);
+	if (distance >= 0.0f)
+	{
+		Telemetry_SetDistance(distance);
+		Voice_SetDistance(distance);
+		Update_Speed_Scale(distance);
+		s_last_valid_range_ms = Usart3_Millis();
+	}
+	else
+	{
+		ultrasonic_report_stale_if_needed();
+	}
 	return distance;
+}
+
+/* 手动/待机的非阻塞测距：每次最多发一次 TRIG，丢失回波就保留上一份有效距离。
+ * 旧的 UltrasonicGetLength() 在无回波时会连续重试 5 次（可能阻塞数百毫秒），
+ * 手动模式下会导致摇杆方向、松手 S 命令排队，表现为“按下慢半拍、松手还在滑行”。 */
+static void ultrasonic_cached_once(void)
+{
+	float distance = Ultrasonic_TryGetLength();
+	if (distance >= 0.0f)
+	{
+		Telemetry_SetDistance(distance);
+		Voice_SetDistance(distance);
+		s_last_valid_range_ms = Usart3_Millis();
+	}
+	else
+	{
+		ultrasonic_report_stale_if_needed();
+	}
 }
 
 /* 待机静默刷新：只更新遥测/语音缓存，不打印、不改速度分级 */
 static void Ultrasonic_RefreshSilent(void)
 {
-	float distance = UltrasonicGetLength();
-	Telemetry_SetDistance(distance);
-	Voice_SetDistance(distance);
+	ultrasonic_cached_once();
 }
-
 
 
 /**
@@ -415,7 +498,7 @@ int main(void)
 	Irobstacle_Init();                   // 初始化左右红外避障传感器
 	// LEDSEG_Init();                    // 数码管用 PA0~PA7，和超声波 PA0/PA1 冲突，故不再初始化
 	robot_Init();                        // 初始化机器人运动控制（PWM 输出等）
-	Robot_SetAbsSpeed(1.0f, 0.93f);   // 左右轮绝对转速标定：左1.0、右0.93（实测走直线），补偿两轮机械差速
+	Robot_SetAbsSpeed(1.0f, 0.92f);   // 左轮1.0、右轮0.92：右轮偏快导致向左跑偏，小幅下调右轮占空比
 	Usart3_Init(USART3_BAUD);            // USART3：蓝牙 HC-05/JDY-31（PB10/PB11），9600 8N1
 	BT_Init();                           // 蓝牙命令解析（手机发 F/B/L/R/X/Y/S/Vnn 遥控）
 	Voice_Init();                        // 语音模块（USART2，9600）：识别命令 + 播报
@@ -442,6 +525,7 @@ int main(void)
 		{
 			Telemetry_Tick();            // 待机期间也持续上报
 			BT_PollIdle();               // 待机允许 G/G1 启动、P 心跳 / D 测距 / T 范围 / V 调速 / A，动作命令回 ERR
+			BT_TrackDebugTick();         // K1 调试：待机也每 50 ms 输出 L/R 原始探头电平
 			Voice_Poll(0);               // 待机时只响应“询问电量/距离”等，不响应动作命令
 			if (Light_AutoEnabled()) AutoLight_Update();  // 待机也按环境明暗自动开关灯（文档要求）
 			if ((uint32_t)(Usart3_Millis() - idle_range_ms) >= ULTRASONIC_IDLE_PERIOD_MS)
@@ -453,7 +537,8 @@ int main(void)
 		BT_OnRunStart();                 // 消费软件启动请求：G1 直接置手动待命，G 保持自动运行
 		g_stop_request = 0;              // 清停车标志，开始运行
 		g_speed_scale  = 100;            // 关键：清掉上一轮停车时可能残留的 0（否则本论一启动就急停、不循迹）
-		ultrasonic();                    // 立刻测一次距，让速度分级基于当前真实距离
+		if (BT_ManualMode()) ultrasonic_cached_once(); // G1 手动待命：单次、不重试，避免启动即卡数百毫秒
+		else                 ultrasonic();             // G 自动运行：完整测距，用于速度分级
 		run_range_ms = Usart3_Millis();
 #if TRACK_ENABLE
 		Track_StateReset();              // 清循迹状态：否则第二轮启动会残留上一轮丢线/时间戳
@@ -466,67 +551,87 @@ int main(void)
 			if (g_stop_request) break;
 			uint8_t manual;
 			BT_Poll();                   // 处理蓝牙命令 / 手动模式超时
+			if (BT_TakeStopRequest()) g_stop_request = 1;   // H：等效再次按 PA15，退出运行循环回待机
+			if (g_stop_request) break;
+			BT_TrackDebugTick();         // K1 调试：运行/手动/自动均每 50 ms 输出 L/R 原始探头电平
 			Voice_Poll(1);               // 处理语音命令（动作/模式/灯/查询）
 			if (Voice_ManualMode()) BT_ReleaseManual();   /* 语音优先：让出蓝牙接管，避免蓝牙失联刹停误打断语音行驶 */
 			manual = (uint8_t)(BT_ManualMode() || Voice_ManualMode());
 			Telemetry_SetMode(manual ? 'M' : 'A');
 			Telemetry_Tick();            // 蓝牙遥测：周期帧 + 避障触发事件
 			if (!manual && Light_AutoEnabled()) AutoLight_Update();   // 自动灯光（暗亮/亮灭）
-			uint8_t detour_done = 0;
-			/* 寻迹中每50ms请求一次单次测距并把结果喂给监测器；其余模式沿用带重试的测距。
+			uint8_t front_avoid_done = 0;
+			/* 自动模式每50ms请求一次正前方单次测距：
+			 * T1仅循迹 -> <50cm计时/逼近监测，<=30cm减速后走45°五段式绕行；
+			 * T0/T2避障 -> <=25cm立即走原停车/后退流程。
 			 * HC-SR04两次TRIG至少间隔约60ms，驱动内部仍会等待到65ms，所以实际采样周期
 			 * 可能略大于50ms；这比每50ms强行重触发导致丢回波更可靠。 */
 			if ((uint32_t)(Usart3_Millis() - run_range_ms) >= ULTRASONIC_RUN_PERIOD_MS)
 			{
-				uint8_t tracking_now = (uint8_t)(!manual && BT_GetAutoScope() != 0);
 				run_range_ms = Usart3_Millis();
-				if (tracking_now)
+				if (!manual)
 				{
 					float range_cm = ultrasonic_tracking_once();
-					DetourObservation_t ob = DetourMonitor_Update(
-						&g_detour_monitor, range_cm, Usart3_Millis());
-
-					if (ob.obstacle) Beep_On();
-					else             Beep_Off();
-
-					if (ob.trigger)
+					if (BT_GetAutoScope() == 1)
 					{
-						/* 路线方向：最近一次单侧压线方向；11居中不覆盖它。无历史默认右绕。 */
-						int8_t side = LineTracker_GetLastDir();
-						if (side == 0) side = (int8_t)DETOUR_DEFAULT_DIR;
+						/* ---- T1仅循迹：前方障碍走绕行，不快速后退 ---- */
+						DetourObservation_t ob = DetourMonitor_Update(
+							&g_detour_monitor, range_cm, Usart3_Millis());
+						if (ob.obstacle) Beep_On();
+						else             Beep_Off();
 
-						printf("avoid: range=%.2f trend=%u start_ms=%lu side=%s\r\n",
-						       (double)range_cm, (unsigned)g_detour_monitor.closing_samples,
-						       (unsigned long)g_detour_monitor.started_ms,
-						       (side < 0) ? "LEFT" : "RIGHT");
-						Robot_UltrasonicDetour(side, range_cm);
-						DetourMonitor_LockUntilClear(&g_detour_monitor);
-						run_range_ms = Usart3_Millis();
-						detour_done = 1;
+						if (ob.trigger)
+						{
+							int8_t side = LineTracker_GetLastDir();
+							if (side == 0) side = (int8_t)DETOUR_DEFAULT_DIR;
+							printf("detour trigger: range=%.2f cm trend=%u side=%s\r\n",
+							       (double)range_cm, (unsigned)g_detour_monitor.closing_samples,
+							       (side < 0) ? "LEFT" : "RIGHT");
+							Robot_UltrasonicDetour(side, range_cm);
+							DetourMonitor_LockUntilClear(&g_detour_monitor);
+							run_range_ms = Usart3_Millis();
+							front_avoid_done = 1;
+						}
+					}
+					else
+					{
+						/* ---- T0仅避障 / T2循迹+避障：保留<=25cm急停后退 ---- */
+						Beep_Off();
+						DetourMonitor_Reset(&g_detour_monitor);
+						if (range_cm > 0.0f && range_cm <= DIST_STOP_CM)
+						{
+							printf("front obstacle: %.2f cm -> stop and reverse\r\n", (double)range_cm);
+							Robot_FrontAvoidance();
+							run_range_ms = Usart3_Millis();
+							front_avoid_done = 1;
+						}
 					}
 				}
 				else
 				{
+					/* 手动行驶中完全不做阻塞测距，主循环只处理命令/遥测，保证按下与松手的实时性；
+					 * 仅手动待命/已停止时做单次缓存测距刷新距离显示。 */
 					Beep_Off();
 					DetourMonitor_Reset(&g_detour_monitor);
-					ultrasonic();     // T0/手动：照旧刷新距离、速度分级、语音/蓝牙查询值
+					if (Telemetry_GetCmd() == 'S' || Telemetry_GetCmd() == '-')
+						ultrasonic_cached_once();
 				}
 			}
-			if (!manual && !detour_done) // 手动时不跑自动；刚完成绕行这一轮不重复驱动
+			if (!manual && !front_avoid_done) // 手动时不跑自动；刚执行前方急停这一轮不重复驱动
 			{
 #if TRACK_ENABLE
 				if (BT_GetAutoScope() == 1)
 				{
-					if (g_speed_scale == 0)    // T1 不避障，但超声波近距急停仍必须生效
+					if (g_speed_scale == 0)    // T1 的正前方近距停车保护仍必须生效
 					{
 						makerobo_brake(0);
 						Telemetry_SetMotion('S', 0);
 					}
-					else
+					else if (!Robot_SideAvoid_Step())  // 左右45°红外小角度减速避让
 					{
 						uint8_t t1_spd = (uint8_t)((AVOID_SPEED * g_speed_scale * TRACK_SPEED_SCALE) / 10000);
 						if (t1_spd < 20) t1_spd = 20;
-						Robot_LineTrack(t1_spd);   // T1 仅循迹：不避障，只跟线（同样降速）
+						Robot_LineTrack(t1_spd);   // 两侧无遮挡时循迹
 					}
 				}
 				else

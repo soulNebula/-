@@ -1,4 +1,5 @@
-/* STM32F103C8Tx 链接脚本：64 KiB Flash，20 KiB RAM */
+/* STM32F103C8Tx 链接脚本：64 KiB Flash，其中最后一页 1 KiB（0x0800FC00~0x0800FFFF）保留给
+ * 手动速度掉电存储（lib/btlink/speed_store.c），程序可链接 Flash 为前 63 KiB；20 KiB RAM。 */
 ENTRY(Reset_Handler)
 
 _estack = ORIGIN(RAM) + LENGTH(RAM);
@@ -8,7 +9,7 @@ _Min_Stack_Size = 0x400;
 MEMORY
 {
   RAM   (xrw) : ORIGIN = 0x20000000, LENGTH = 20K
-  FLASH (rx)  : ORIGIN = 0x08000000, LENGTH = 64K
+  FLASH (rx)  : ORIGIN = 0x08000000, LENGTH = 63K
 }
 
 SECTIONS

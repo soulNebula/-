@@ -4,12 +4,16 @@
 #include "usart3.h"
 #include "telemetry.h"
 #include "ultrasonic.h"
+#include "light.h"
+#include "speed_store.h"
+#include "Irtracking.h"
 
 /* ======================= 可调参数 ======================= */
 #define BT_TIMEOUT_MS     2000   /* 手动模式失联保护：2 秒没收到运动命令就刹停并保持接管 */
 #define BT_LINE_MAX       24     /* 单行命令最大长度 */
 #define BT_SPEED_DEFAULT  70     /* 上电默认速度系数 0~100 */
 #define BT_REMOTE_ENABLE  1      /* 0 = 忽略下行命令（只看数据时更安全） */
+#define BT_RX_DRAIN_BUDGET 8U    /* 单轮最多连续消费的整行数，防止异常刷屏饿死主循环 */
 
 /* ======================= 内部状态 ======================= */
 static volatile uint8_t s_manual;     /* 1 = 手动模式（蓝牙在控制） */
@@ -19,6 +23,9 @@ static uint8_t  s_auto_scope = 2;     /* 自动范围：0 仅避障 / 1 仅循�
 static uint8_t  s_stopped;            /* 1 = 超时已刹停，等待新的运动命令或显式 A */
 static volatile uint8_t s_start_request; /* 待机时收到软件启动请求：0 无 / 1 自动运行 / 2 手动待命 */
 static volatile uint8_t s_start_manual;  /* 软件启动是否以“手动待命（已刹停）”进入运行循环 */
+static volatile uint8_t s_stop_request;  /* 运行中收到 H：等效再按一次 PA15，退出运行回待机 */
+static uint8_t s_track_debug;            /* K1 循迹调试：每 50 ms 上报 L/R 两个探头原始数字电平 */
+static uint32_t s_track_debug_next_ms;
 
 /* 执行一条命令（只在主循环里调用，不在中断里动电机）；allow_motion=0 时仅放行非动作命令 */
 static void BT_Execute(const char *line, uint8_t allow_motion)
@@ -59,6 +66,8 @@ static void BT_Execute(const char *line, uint8_t allow_motion)
         while (line[i] >= '0' && line[i] <= '9') { v = v * 10 + (line[i] - '0'); i++; }
         if (v > 100) v = 100;
         s_speed = (uint8_t)v;
+        Telemetry_SetSpeedSetting(s_speed);
+        SpeedStore_RequestSave(s_speed);                 /* 防抖后写入 Flash，掉电保持；只作用于手动速度 */
         Usart3_WriteLine("OK");
         return;                                          /* 仅调速：不进入手动、不续期失联计时 */
     }
@@ -71,7 +80,71 @@ static void BT_Execute(const char *line, uint8_t allow_motion)
         }
         s_manual = 0;
         s_stopped = 0;
+        SpeedStore_Flush();                              /* 交回自动前把待保存的手动速度落盘 */
+        Light_AutoEnable(1);                             /* 回自动同时恢复自动灯光 */
         Usart3_WriteLine("OK");
+        return;
+
+    case 'H':                                            /* 软件停止程序：等效运行中再按一次 PA15，退出到待机 I */
+        SpeedStore_Flush();
+        if (allow_motion) s_stop_request = 1;
+        Usart3_WriteLine("OK");
+        return;
+
+    case 'O':                                            /* 手机开关车灯：O1 开灯、O0 关灯；手动覆盖自动灯光 */
+        if (line[1] == '1')
+        {
+            Light_AutoEnable(0);
+            Light_On();
+            Usart3_WriteLine("OK");
+        }
+        else if (line[1] == '0')
+        {
+            Light_AutoEnable(0);
+            Light_Off();
+            Usart3_WriteLine("OK");
+        }
+        else
+        {
+            Usart3_WriteLine("ERR");
+        }
+        return;                                          /* 不进入手动，不驱动电机 */
+
+    case 'K':                                            /* 循迹模块调试：K1 开启 50 ms 原始电平流，K0 关闭恢复普通遥测 */
+        if (line[1] == '1')
+        {
+            s_track_debug = 1;
+            s_track_debug_next_ms = Usart3_Millis();
+            Telemetry_SetRawDebug(1);
+            Usart3_WriteLine("OK");
+        }
+        else if (line[1] == '0')
+        {
+            s_track_debug = 0;
+            Telemetry_SetRawDebug(0);
+            Usart3_WriteLine("OK");
+        }
+        else
+        {
+            Usart3_WriteLine("ERR");
+        }
+        return;                                          /* 待机/运行均可用，不进入手动、不驱动电机 */
+
+    case 'N':                                            /* OCC 感知流：N1 每100ms发紧凑原始帧，N0 恢复普通JSON */
+        if (line[1] == '1')
+        {
+            Telemetry_SetOccStream(1);
+            Usart3_WriteLine("OK");
+        }
+        else if (line[1] == '0')
+        {
+            Telemetry_SetOccStream(0);
+            Usart3_WriteLine("OK");
+        }
+        else
+        {
+            Usart3_WriteLine("ERR");
+        }
         return;
 
     case 'P':                                            /* 心跳：只回复，不启动手动，也不续期失联计时 */
@@ -153,7 +226,14 @@ void BT_Init(void)
     s_stopped = 0;
     s_start_request = 0;
     s_start_manual = 0;
-    s_speed = BT_SPEED_DEFAULT;
+    s_stop_request = 0;
+    s_track_debug = 0;
+    s_track_debug_next_ms = 0;
+    Telemetry_SetRawDebug(0);
+    Telemetry_SetOccStream(0);
+    SpeedStore_Init();
+    s_speed = SpeedStore_GetSpeed();  /* 上电恢复上次手动百分比；不影响自动/循迹的固定速度 */
+    Telemetry_SetSpeedSetting(s_speed);
 
     Usart3_Init(USART3_BAUD);        /* 重复调用安全，真正初始化只做一次 */
     Usart3_WriteLine("{\"e\":\"LINK\",\"ready\":1}"); /* 只发一次，上位机看到这行说明链路正常 */
@@ -162,9 +242,11 @@ void BT_Init(void)
 void BT_Poll(void)
 {
     char line[BT_LINE_MAX];
+    uint8_t budget = BT_RX_DRAIN_BUDGET;
 
-    /* 1) 取一行命令（中断里已经收好，这里非阻塞） */
-    if (Usart3_ReadLine(line, (uint8_t)sizeof(line)))
+    /* 1) 一次循环把已到达的整行全部处理完：V60 与紧随其后的 F 在同一轮生效，
+     *    不因“每轮只取一行”平白多等一个主循环；FIFO 顺序保持不变（后到的 S 仍会覆盖前面动作）。 */
+    while (budget-- && !s_stop_request && Usart3_ReadLine(line, (uint8_t)sizeof(line)))
     {
         if (line[0] != '\0') BT_Execute(line, 1);
     }
@@ -179,20 +261,23 @@ void BT_Poll(void)
         Telemetry_SetMotion('S', 0);
         s_stopped = 1;
     }
+    SpeedStore_Tick();               /* 滑杆稳定 150 ms 后落盘；主循环每轮非阻塞检查 */
 }
 
 /* 待机循环专用：清掉上一轮接管状态，只处理 P / D / T / A 等非动作命令，动作命令回 ERR */
 void BT_PollIdle(void)
 {
     char line[BT_LINE_MAX];
+    uint8_t budget = BT_RX_DRAIN_BUDGET;
 
     s_manual = 0;
     s_stopped = 0;
 
-    if (Usart3_ReadLine(line, (uint8_t)sizeof(line)))
+    while (budget-- && Usart3_ReadLine(line, (uint8_t)sizeof(line)))
     {
         if (line[0] != '\0') BT_Execute(line, 0);
     }
+    SpeedStore_Tick();
 }
 
 uint8_t BT_ManualMode(void)
@@ -223,8 +308,45 @@ void BT_OnRunStart(void)
         s_stopped = 0;
         s_last_cmd_ms = Usart3_Millis();
     }
+    if (s_start_request && !s_start_manual) Light_AutoEnable(1); /* 自动启动恢复光敏自动灯光 */
     s_start_request = 0;
     s_start_manual = 0;
+    s_stop_request = 0;
+}
+
+/* 运行循环轮询：1 = 收到 H 软件停止请求（读取后清除）；主循环据此置 g_stop_request 并走 PA15 同一停车路径 */
+uint8_t BT_TakeStopRequest(void)
+{
+    if (!s_stop_request) return 0;
+    s_stop_request = 0;
+    return 1;
+}
+
+uint8_t BT_TrackDebugActive(void)
+{
+    return s_track_debug;
+}
+
+/* 每 50 ms 输出一行原始探头电平：L=PB13 左探头，R=PB12 右探头（1 高电平 / 0 低电平，不做滤波/取反）。 */
+void BT_TrackDebugTick(void)
+{
+    uint32_t now;
+    char buf[8];
+    uint8_t l;
+    uint8_t r;
+
+    if (!s_track_debug) return;
+    now = Usart3_Millis();
+    if ((int32_t)(now - s_track_debug_next_ms) < 0) return;
+
+    l = (Left_Irtracking_Get() != 0U) ? 1U : 0U;
+    r = (Right_Irtracking_Get() != 0U) ? 1U : 0U;
+    buf[0] = 'L'; buf[1] = ':'; buf[2] = (char)('0' + l);
+    buf[3] = ','; buf[4] = 'R'; buf[5] = ':'; buf[6] = (char)('0' + r); buf[7] = '\0';
+    Usart3_WriteLine(buf);
+
+    s_track_debug_next_ms += 50U;
+    if ((int32_t)(now - s_track_debug_next_ms) >= 0) s_track_debug_next_ms = now + 50U;
 }
 
 uint8_t BT_GetAutoScope(void)

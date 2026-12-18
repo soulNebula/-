@@ -1,26 +1,26 @@
 #include "linetracker.h"
 
 /*
- * 方向约定：
- *   只有左探头压线 -> 线在车头左侧 -> 向左修正（左轮慢、右轮快）。
- *   只有右探头压线 -> 线在车头右侧 -> 向右修正（左轮快、右轮慢）。
- * last_dir: -1 左，+1 右，0 尚无方向记忆。
+ * 回退版两路循迹：恢复之前“较顿挫但稳定”的差速+原地转向逻辑。
+ * 不使用PID、不使用积分，不做斜率平滑。
  *
- * 与旧实现的关键差别：不再把“两探头同时白”无条件当丢线。
- * 对跨线安装的两路模块，居中直行时本来就是白白；只有黑黑居中型号才把白白当丢线。
+ * 方向约定：
+ *   只有左探头压线(10) -> 线在车头左侧 -> 向左修正（左慢右快）。
+ *   只有右探头压线(01) -> 线在车头右侧 -> 向右修正（左快右慢）。
+ *   双黑11居中直行；双白00计时丢线。
  */
 
 static uint8_t  s_center_both_black;
-static int8_t   s_last_dir;          /* 最近一次明确方向：仅 10/01 更新，11 居中不覆盖 */
-static int8_t   s_recent_dir;        /* 用于白白后的短时转向保持 */
+static int8_t   s_last_dir;          /* 最近一次明确方向：仅10/01更新，11不覆盖 */
+static int8_t   s_recent_dir;        /* 跨线安装可选：白白后短时记忆 */
 static uint32_t s_last_active_ms;
-static int8_t   s_same_dir;          /* 本轮连续单侧压线的方向 */
+static int8_t   s_same_dir;          /* 连续单侧压线方向 */
 static uint32_t s_same_since_ms;
 static int8_t   s_hard_dir;          /* 已升级为原地转向的方向 */
 static uint8_t  s_corner_active;
 static int8_t   s_corner_dir;
 static uint32_t s_corner_since_ms;
-static uint8_t  s_corner_done;       /* 本轮双黑已转过但超时/失败，等读数改变再允许重入 */
+static uint8_t  s_corner_done;
 static uint8_t  s_lost_active;
 static uint32_t s_lost_since_ms;
 static uint8_t  s_have_sample;
@@ -57,7 +57,7 @@ static LineOutput_t out_forward(uint8_t speed)
     return o;
 }
 
-/* 两侧都保持前进的柔和差速。pct 可为 35（正常修正）或 18（弯后保持）。 */
+/* 柔和差速：pct=35正常修正，pct=18跨线模式辅助保持。 */
 static LineOutput_t out_steer(int8_t dir, uint8_t speed, uint8_t pct)
 {
     uint8_t turn = steer_turn(speed, pct);
@@ -66,24 +66,21 @@ static LineOutput_t out_steer(int8_t dir, uint8_t speed, uint8_t pct)
     LineOutput_t o;
 
     if (dir < 0)
-        o.cmd = LINE_CMD_STEER_LEFT;
-    else
-        o.cmd = LINE_CMD_STEER_RIGHT;
-
-    if (dir < 0)
     {
+        o.cmd = LINE_CMD_STEER_LEFT;
         o.left_fwd = inner;  o.left_rev = 0;
         o.right_fwd = outer; o.right_rev = 0;
     }
     else
     {
+        o.cmd = LINE_CMD_STEER_RIGHT;
         o.left_fwd = outer;  o.left_rev = 0;
         o.right_fwd = inner; o.right_rev = 0;
     }
     return o;
 }
 
-/* 原地转向：内侧轮反转、外侧轮正转，用于急弯或路口。 */
+/* 原地转向：内侧轮反转、外侧轮正转。 */
 static LineOutput_t out_pivot(int8_t dir, uint8_t speed)
 {
     uint8_t p = pivot_speed(speed);
@@ -106,14 +103,14 @@ static LineOutput_t out_pivot(int8_t dir, uint8_t speed)
 
 static void clear_lost(void)
 {
-    s_lost_active = 0;
-    s_lost_since_ms = 0;
+    s_lost_active = 0U;
+    s_lost_since_ms = 0U;
 }
 
 static void clear_turn_timers(void)
 {
     s_same_dir = 0;
-    s_same_since_ms = 0;
+    s_same_since_ms = 0U;
     s_hard_dir = 0;
 }
 
@@ -121,26 +118,22 @@ void LineTracker_Reset(uint8_t left_black, uint8_t right_black)
 {
 #if TRACK_CENTER_BOTH_BLACK == 0
     (void)left_black; (void)right_black;
-    s_center_both_black = 0;
-#elif TRACK_CENTER_BOTH_BLACK == 1
-    (void)left_black; (void)right_black;
-    s_center_both_black = 1;
+    s_center_both_black = 0U;
 #else
-    /* 当前标定：黑线加宽后，双探头同时压线为居中。 */
     (void)left_black; (void)right_black;
-    s_center_both_black = 1;
+    s_center_both_black = 1U;       /* 本车：双黑居中、双白丢线 */
 #endif
     s_last_dir = 0;
     s_recent_dir = 0;
-    s_last_active_ms = 0;
+    s_last_active_ms = 0U;
     clear_turn_timers();
-    s_corner_active = 0;
+    s_corner_active = 0U;
     s_corner_dir = 0;
-    s_corner_since_ms = 0;
-    s_corner_done = 0;
+    s_corner_since_ms = 0U;
+    s_corner_done = 0U;
     clear_lost();
-    s_have_sample = 0;
-    s_last_sample_ms = 0;
+    s_have_sample = 0U;
+    s_last_sample_ms = 0U;
     s_last_output = out_stop();
 }
 
@@ -154,7 +147,7 @@ int8_t LineTracker_GetLastDir(void)
     return s_last_dir;
 }
 
-/* 单侧压线：先柔和差速，同一侧持续压线过久则升级为原地转。 */
+/* 单侧压线：先差速，连续同侧达到硬转阈值后直接升级原地转。 */
 static LineOutput_t handle_single(int8_t dir, uint8_t speed, uint32_t now_ms)
 {
     clear_lost();
@@ -177,7 +170,7 @@ static LineOutput_t handle_single(int8_t dir, uint8_t speed, uint32_t now_ms)
     return out_steer(dir, speed, TRACK_TURN_PCT);
 }
 
-/* 双黑居中型号：00 才调用。先直行计时确认，再从记忆方向持续找回。 */
+/* 双黑居中型号：00才调用。300ms内保持直行；之后沿方向记忆持续原地找回。 */
 static LineOutput_t handle_lost(uint8_t speed, uint32_t now_ms)
 {
     uint32_t elapsed;
@@ -186,7 +179,7 @@ static LineOutput_t handle_lost(uint8_t speed, uint32_t now_ms)
 
     if (!s_lost_active)
     {
-        s_lost_active = 1;
+        s_lost_active = 1U;
         s_lost_since_ms = now_ms;
     }
 
@@ -198,8 +191,6 @@ static LineOutput_t handle_lost(uint8_t speed, uint32_t now_ms)
     if (elapsed >= TRACK_RECOVER_TIMEOUT_MS)
         return out_stop();
 
-    /* 只认最近一次 10/01 留下的方向；没有记忆才用兜底方向。
-       找回阶段不再 900ms 后反向扫描，而是同一方向持续转直到读到线。 */
     {
         int8_t dir = (s_last_dir != 0) ? s_last_dir : (int8_t)TRACK_RECOVER_DEFAULT_DIR;
         return out_pivot(dir, speed);
@@ -217,10 +208,8 @@ static LineOutput_t update_sample(uint8_t left_black, uint8_t right_black,
     if (l != r)
     {
         int8_t dir = r ? 1 : -1;
-
-        /* 收到明确的单侧信号：退出路口转向，进入正常差速/急弯处理。 */
-        s_corner_active = 0;
-        s_corner_done = 0;
+        s_corner_active = 0U;
+        s_corner_done = 0U;
         return handle_single(dir, speed, now_ms);
     }
 
@@ -236,26 +225,23 @@ static LineOutput_t update_sample(uint8_t left_black, uint8_t right_black,
         return handle_lost(speed, now_ms);
     }
 
-    /* ---- 跨线安装：居中是白白，双黑是路口/直角 ---- */
+    /* ---- 可选：跨线安装（居中白白，双黑路口） ---- */
     clear_lost();
-
     if (l && r)
     {
         clear_turn_timers();
-
         if (!s_corner_active && !s_corner_done)
         {
-            s_corner_active = 1;
+            s_corner_active = 1U;
             s_corner_since_ms = now_ms;
             s_corner_dir = (s_last_dir != 0) ? s_last_dir : (int8_t)TRACK_CORNER_DEFAULT_DIR;
         }
-
         if (s_corner_active)
         {
             if ((uint32_t)(now_ms - s_corner_since_ms) >= TRACK_CORNER_TIMEOUT_MS)
             {
-                s_corner_active = 0;
-                s_corner_done = 1;
+                s_corner_active = 0U;
+                s_corner_done = 1U;
                 return out_stop();
             }
             return out_pivot(s_corner_dir, speed);
@@ -263,17 +249,12 @@ static LineOutput_t update_sample(uint8_t left_black, uint8_t right_black,
         return out_stop();
     }
 
-    /* 白白：正常居中。若刚从一侧修正回来，短时沿原方向轻修，避免连续弯丢线。 */
     clear_turn_timers();
-    s_corner_active = 0;
-    s_corner_done = 0;
-
+    s_corner_active = 0U;
+    s_corner_done = 0U;
     if (s_recent_dir != 0 &&
         (uint32_t)(now_ms - s_last_active_ms) <= TRACK_HOLD_MS)
-    {
         return out_steer(s_recent_dir, speed, TRACK_HOLD_TURN_PCT);
-    }
-
     s_recent_dir = 0;
     return out_forward(speed);
 }
@@ -281,12 +262,12 @@ static LineOutput_t update_sample(uint8_t left_black, uint8_t right_black,
 LineOutput_t LineTracker_Update(uint8_t left_black, uint8_t right_black,
                                 uint32_t now_ms, uint8_t speed)
 {
-    /* 固定 50ms 采样节拍；不足 50ms 沿用上次输出，不用高频重复读数。 */
+    /* 固定50ms采样；不足50ms沿用上次输出。 */
     if (s_have_sample &&
         (uint32_t)(now_ms - s_last_sample_ms) < TRACK_SAMPLE_MS)
         return s_last_output;
 
-    s_have_sample = 1;
+    s_have_sample = 1U;
     s_last_sample_ms = now_ms;
     s_last_output = update_sample(left_black, right_black, now_ms, speed);
     return s_last_output;

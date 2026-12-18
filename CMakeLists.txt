@@ -86,6 +86,7 @@ set(DRIVER_SOURCES
   lib/comm/usart2.c
   lib/telemetry/telemetry.c
   lib/btlink/btlink.c
+  lib/btlink/speed_store.c
   lib/voice/voice.c
   lib/state/carstate.c
   lib/light/light.c

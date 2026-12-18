@@ -7,7 +7,7 @@
  * 蓝牙遥测（USART3 → HC-05 / JDY-31 → 手机）
  *
  * 每 TELEM_PERIOD_MS 发一帧 JSON，格式见 docs/蓝牙数据协议.md：
- *   {"t":"00:01:23.456","mode":"A","cmd":"F","spd":100,"dist":23.4,
+ *   {"t":"00:01:23.456","mode":"A","cmd":"F","spd":100,"vset":70,"dist":23.4,
  *    "oL":0,"oR":0,"ang":45,"dir":"R","light":1,"adc":2261}
  *   light = 车灯亮灭(1亮/0灭)，adc = 光敏电阻 ADC 原始值(0~4095)
  * 事件帧（边沿触发）：
@@ -37,6 +37,16 @@ void Telemetry_SetAutoScope(uint8_t scope);
 /* 最近一次执行的电机指令：'F' 前进 'B' 后退 'L' 左转 'R' 右转
  *                            'X' 原地左旋 'Y' 原地右旋 'S' 停车 '-' 无 */
 void Telemetry_SetMotion(char cmd, uint8_t speed);
+
+/* 手动速度系数设定值（蓝牙 Vnn 当前值/掉电恢复值），随周期帧 "vset" 上报；
+ * 注意它只影响手动命令的 s_speed，不改变自动/循迹使用的固定速度。 */
+void Telemetry_SetSpeedSetting(uint8_t speed);
+
+/* 循迹调试模式：1=暂停周期帧/事件/查询应答（避免占用9600串口），0=恢复正常遥测并重新对齐节拍 */
+void Telemetry_SetRawDebug(uint8_t enable);
+
+/* OCC 原始感知流：1=暂停普通 JSON/事件，每100ms发一行 O,ms,dist,oL,oR,cmd,spd；0=恢复正常遥测 */
+void Telemetry_SetOccStream(uint8_t enable);
 
 /* 周期调度：主循环里调用，Delay_ms 的 1ms 钩子里也会调用（保证长动作期间不断流） */
 void Telemetry_Tick(void);
